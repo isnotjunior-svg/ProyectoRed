@@ -14,9 +14,9 @@ const disco = (g, x, y, r, c) => { g.fillStyle = c; g.beginPath(); g.arc(x, y, r
 function suelo(g, mapa) {
   const E = ESTILOS[mapa.estilo];
   g.fillStyle = E.suelo; g.fillRect(0, 0, AN, AL); g.fillStyle = E.dibujo;
-  if (mapa.estilo === 'juguetes') for (let i = 0; i < 12; i++) for (let j = 0; j < 6; j++) { if ((i + j) % 2) g.fillRect(i * 120, j * 120, 120, 120); }
-  if (mapa.estilo === 'islas') for (let i = 0; i < 24; i++) { const x = i * 379 % (AN - 80) + 40, y = i * 613 % (AL - 50) + 25; g.beginPath(); g.ellipse(x, y, 34, 8, 0, 0, TAU); g.fill(); }
-  if (mapa.estilo === 'luna') for (let i = 0; i < 18; i++) { g.beginPath(); g.arc(i * 467 % (AN - 60) + 30, i * 911 % (AL - 60) + 30, 14 + i * 7 % 26, 0, TAU); g.fill(); }
+  if (mapa.estilo === 'juguetes') for (let i = 0; i < 20; i++) for (let j = 0; j < 12; j++) { if ((i + j) % 2) g.fillRect(i * 120, j * 120, 120, 120); }
+  if (mapa.estilo === 'islas') for (let i = 0; i < 70; i++) { const x = i * 379 % (AN - 80) + 40, y = i * 613 % (AL - 50) + 25; g.beginPath(); g.ellipse(x, y, 34, 8, 0, 0, TAU); g.fill(); }
+  if (mapa.estilo === 'luna') for (let i = 0; i < 55; i++) { g.beginPath(); g.arc(i * 467 % (AN - 60) + 30, i * 911 % (AL - 60) + 30, 14 + i * 7 % 26, 0, TAU); g.fill(); }
   if (E.agua) {
     g.save(); g.beginPath(); g.rect(0, 0, AN, AL); g.clip();
     for (const m of mapa.agua) { ruta(g, m, 12, 40); g.fillStyle = E.espuma; g.fill(); }
@@ -25,17 +25,20 @@ function suelo(g, mapa) {
       g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 5; g.lineCap = 'round';
       for (const m of mapa.agua) { const r = m.length === 3, x = r ? m[0] : m[0] + m[2] / 2, y = r ? m[1] : m[1] + m[3] / 2;
         for (const [a, b] of [[-14, -34], [14, 6], [-10, 44]]) { g.beginPath(); g.arc(x + a, y + b, 14, Math.PI * 1.15, Math.PI * 1.85); g.stroke(); } }
-      for (const [x, y, w, h] of mapa.puentes) { g.fillStyle = '#b9763f'; g.fillRect(x - 14, y + 6, w + 28, h - 12); g.fillStyle = '#d99a5b'; for (let k = 0; k < 5; k++) g.fillRect(x - 12 + k * 23.5, y + 6, 19, h - 12); }
+      for (const [x, y, w, h] of mapa.puentes) { g.fillStyle = '#b9763f'; g.fillRect(x - 14, y + 6, w + 28, h - 12); g.fillStyle = '#d99a5b'; const p = (w + 28) / 5; for (let k = 0; k < 5; k++) g.fillRect(x - 12 + k * p, y + 6, p - 4, h - 12); }
     }
     g.restore();
   }
 }
-function muros(g, mapa) {
-  const E = ESTILOS[mapa.estilo], M = mapa.muros;
+// Color fijo de cada bloque, para que no cambie al recortar por la camara
+const visible = (m, v) => !v || (m.length === 4 ? m[0] < v[2] && m[0] + m[2] > v[0] && m[1] < v[3] && m[1] + m[3] > v[1] : m[0] - m[2] < v[2] && m[0] + m[2] > v[0] && m[1] - m[2] < v[3] && m[1] + m[2] > v[1]);
+// v: rectangulo visible [x0,y0,x1,y1], opcional
+function muros(g, mapa, v) {
+  const E = ESTILOS[mapa.estilo], M = mapa.muros.filter(m => visible(m, v));
   g.fillStyle = E.sombra; for (const m of M) { ruta(g, m.length === 3 ? [m[0] + 9, m[1] + 13, m[2]] : [m[0] + 9, m[1] + 13, m[2], m[3]]); g.fill(); }
   if (E.trazo) { g.fillStyle = E.trazo; for (const m of M) { ruta(g, m, E.ancho); g.fill(); } }
-  M.forEach((m, i) => {
-    const c = E.bloques[i % E.bloques.length]; ruta(g, m); g.fillStyle = c; g.fill();
+  M.forEach(m => {
+    const c = E.bloques[mapa.muros.indexOf(m) % E.bloques.length]; ruta(g, m); g.fillStyle = c; g.fill();
     g.save(); ruta(g, m); g.clip();
     if (mapa.estilo === 'juguetes') {
       const boton = (x, y, r) => { disco(g, x + 2, y + 4, r, 'rgba(0,0,0,.2)'); disco(g, x, y, r, 'rgba(255,255,255,.38)'); };
@@ -53,9 +56,10 @@ function muros(g, mapa) {
   if (mapa.estilo === 'luna') { g.fillStyle = '#c9c5ea'; for (const m of M) if (m.length === 4 && Math.min(m[2], m[3]) === 36) { if (m[2] === 36) g.fillRect(m[0] + 13, m[1] + 16, 10, m[3] - 32); else g.fillRect(m[0] + 16, m[1] + 13, m[2] - 32, 10); } }
 }
 // yo: tanque propio; su mata se vuelve translucida
-function matas(g, mapa, yo) {
+function matas(g, mapa, yo, v) {
   const E = ESTILOS[mapa.estilo];
   for (const m of mapa.matas) {
+    if (!visible([m[0], m[1], m[2] * 1.1], v)) continue;
     const dentro = yo && Math.hypot(yo.x - m[0], yo.y - m[1]) < m[2] + 10; g.globalAlpha = dentro ? .45 : .96;
     const hojas = (e, c) => { g.fillStyle = c; g.beginPath(); for (let i = 0; i < 9; i++) { const a = i * TAU / 9, x = m[0] + Math.cos(a) * m[2] * .68, y = m[1] + Math.sin(a) * m[2] * .68; g.moveTo(x + m[2] * .36 + e, y); g.arc(x, y, m[2] * .36 + e, 0, TAU); } g.moveTo(m[0] + m[2] * .75, m[1]); g.arc(m[0], m[1], m[2] * .75, 0, TAU); g.fill(); };
     if (E.trazo && mapa.estilo !== 'luna') hojas(E.ancho, E.trazo);
@@ -111,5 +115,18 @@ function mina(g, m, t) { disco(g, m.x, m.y, 19, '#2a1d3a'); disco(g, m.x, m.y, 1
 // Suelo en un canvas aparte: fondo de la partida (solo cambia al cambiar de mapa) y base de las miniaturas
 function arena(c, mapa, ancho) { c.width = ancho; c.height = ancho * AL / AN; const g = c.getContext('2d'); g.scale(ancho / AN, ancho / AN); suelo(g, mapa); return g; }
 function plano(c, mapa, ancho) { const g = arena(c, mapa, ancho); muros(g, mapa); matas(g, mapa, null); }
-Object.assign(globalThis.TANQUES, { COLORES, ESTILOS, arena, muros, matas, tanque, bala, mina, plano, disco });
+// Lo que hay mas alla del borde, para que al llegar a una esquina no se vea un vacio
+function exterior(g, mapa, v) {
+  const E = ESTILOS[mapa.estilo], L = 190;
+  for (let i = Math.floor(v[0] / L); i <= v[2] / L; i++) for (let j = Math.floor(v[1] / L); j <= v[3] / L; j++) {
+    const h = Math.abs((i * 73856093) ^ (j * 19349663)) % 97, x = i * L + h, y = j * L + (h * 7) % 97; if (x > -60 && x < AN + 60 && y > -60 && y < AL + 60) continue;
+    if (mapa.estilo === 'islas') { g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 6; g.lineCap = 'round'; g.beginPath(); g.arc(x, y, 18, Math.PI * 1.15, Math.PI * 1.85); g.stroke(); }
+    else if (mapa.estilo === 'luna') disco(g, x, y, 2 + h % 5, h % 4 ? '#6d6aa8' : '#f2efff');
+    else { g.fillStyle = 'rgba(120,70,20,.13)'; g.beginPath(); g.roundRect(x, y, 60 + h % 40, 34, 9); g.fill(); }
+  }
+}
+const NOMBRE_COLOR = ['rojo', 'azul', 'amarillo', 'morado', 'naranja', 'verde'];
+// Retrato de un tanque para la interfaz
+function retrato(c, id, arma, giro = 0) { const n = c.clientWidth * 2 || 160, h = c.clientHeight * 2 || 120; c.width = n; c.height = h; const g = c.getContext('2d'), e = Math.min(n / 125, h / 78); g.translate(n / 2 - (arma === 8 ? -8 : 14) * e, h / 2); g.scale(e, e); tanque(g, { x: 0, y: 0, a: giro, h: giro, id, arma }, '#2a1d3a'); }
+Object.assign(globalThis.TANQUES, { exterior, retrato, NOMBRE_COLOR, COLORES, ESTILOS, arena, muros, matas, tanque, bala, mina, plano, disco });
 }

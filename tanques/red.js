@@ -2,7 +2,7 @@
 // y reciben el estado. PeerJS solo presenta a los moviles entre si, el juego viaja directo por WebRTC.
 {
 const T = globalThis.TANQUES, { ARMAS, REGLAS: G, Partida, lim, dif } = T;
-const PREFIJO = 'tanques-azar-2-', LETRAS = 'BCDFGHJKLMNPRSTVWXZ', r0 = Math.round;
+const PREFIJO = 'tanques-azar-' + T.VERSION.replace(/\W/g, '_') + '-', LETRAS = 'BCDFGHJKLMNPRSTVWXZ', r0 = Math.round;
 const num = (v, a, b) => Number.isFinite(v) ? lim(v, a, b) : 0;
 const limpia = s => String(s ?? '').replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 12);
 
@@ -106,7 +106,7 @@ class Espejo extends Partida {
     if (d.g >= 0) this.ganador = this.tanques[d.g];
   }
   paso(dt, entradas) {
-    if (!this.real || this.ganador) return; this.edad += dt; this.t += dt;
+    if (!this.real || this.ganador) return; this.edad += dt; this.t += dt; if (this.t < 0) return;
     const e = Math.min(this.edad, .15), k = Math.min(1, dt * 14);
     for (const t of this.tanques) {
       if (t.vida <= 0) { t.espera = Math.max(0, t.espera - dt); continue; }

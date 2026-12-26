@@ -1,19 +1,19 @@
 // Interfaz: pantallas, ruleta, controles y bucle de dibujo.
 {
 const T = globalThis.TANQUES, { AN, AL, REGLAS: G, ARMAS, MAPAS, COLORES, ESTILOS, limpia } = T;
-const $ = id => document.getElementById(id), TAU = Math.PI * 2, app = $('app'), BARRA = 38;
+const $ = id => document.getElementById(id), TAU = Math.PI * 2, app = $('app');
 const quieto = matchMedia('(prefers-reduced-motion:reduce)').matches, tactil = matchMedia('(pointer:coarse)').matches;
 const guarda = (k, v) => { try { localStorage.setItem('tanques-' + k, v); } catch {} }, lee = k => { try { return localStorage.getItem('tanques-' + k); } catch { return null; } };
 const nodo = (tag, txt, cls) => { const e = document.createElement(tag); if (txt !== undefined) e.textContent = txt; if (cls) e.className = cls; return e; };
 
 // ---------- Horizontal forzado ----------
-let W = 0, H = 0, girado = false, dpr = 1, esc = 1, ox = 0, oy = 0;
+let W = 0, H = 0, girado = false, dpr = 1, esc = 1;
 function coloca() {
   if (document.activeElement?.tagName === 'INPUT' && tactil && W) return; // el teclado encoge la ventana: no girar
   const w = innerWidth, h = innerHeight; girado = h > w; W = Math.max(w, h); H = Math.min(w, h);
   app.style.width = W + 'px'; app.style.height = H + 'px'; app.style.transform = girado ? `translateX(${w}px) rotate(90deg)` : 'none';
   dpr = Math.min(2, devicePixelRatio || 1);
-  c.width = W * dpr; c.height = H * dpr; esc = Math.min((W - 16) / AN, (H - BARRA - 6) / AL); ox = (W - AN * esc) / 2; oy = BARRA + (H - BARRA - AL * esc) / 2;
+  c.width = W * dpr; c.height = H * dpr; esc = Math.sqrt(W * H) / 880; // misma superficie visible en todas las pantallas
   if (P) preparaFondo(); if (!$('inicio').hidden) desfile();
 }
 const local = e => girado ? [e.clientY, innerWidth - e.clientX] : [e.clientX, e.clientY];
@@ -69,8 +69,8 @@ setInterval(() => { if (modo === 'cliente') red?.late(); }, 1000);
 const enlace = /^#sala-([a-z]{4})$/i.exec(location.hash);
 
 // ---------- Version ----------
-// La version sale de juego.js?v=; version.json dice cual es la ultima subida
-const VERSION = new URL(document.currentScript.src).searchParams.get('v') || 'local';
+// La version sale del ?v= de los scripts; version.json dice cual es la ultima subida
+const { VERSION } = T;
 $('version').textContent = 'Versión ' + VERSION;
 async function compruebaVersion() {
   if (enClaude() || VERSION === 'local') return;
@@ -99,7 +99,7 @@ function gira(i) {
   const paso = ahora => {
     if (t !== turno) return; const u = Math.min(1, Math.max(0, (ahora - ini) / dur)), ang = fin * (1 - (1 - u) ** 3.2); rueda(ang);
     const j = Math.floor((((-ang) % TAU + TAU) % TAU) / seg) % MAPAS.length;
-    if (j !== visto) { visto = j; $('r-nombre').textContent = MAPAS[j].nombre; const s = $('mini'); s.width = 720; s.height = 360; s.getContext('2d').drawImage(minis[j], 0, 0); $('ruleta').style.background = MAPAS[j].color; }
+    if (j !== visto) { visto = j; $('r-nombre').textContent = MAPAS[j].nombre; const s = $('mini'); s.width = 720; s.height = 420; s.getContext('2d').drawImage(minis[j], 0, 0); $('ruleta').style.background = MAPAS[j].color; }
     if (u < 1) return requestAnimationFrame(paso);
     if (modo !== 'cliente') setTimeout(() => { if (t !== turno) return;
       const jug = [{ nombre: miNombre(), bot: false }, ...T.NOMBRES.slice(0, 5).map(nombre => ({ nombre, bot: true }))];
@@ -109,22 +109,33 @@ function gira(i) {
 }
 
 // ---------- Partida ----------
-let fx = [], antes = 0, resto = 0, temblor = 0, avisoT = 0, cuadro = 0, finT = 0;
-function preparaFondo() { T.arena(fondo, P.mapa, Math.round(AN * esc * dpr)); }
+let cam = { x: 0, y: 0 }, muerte = null, tiro = 0, retAntes = 0, fx = [], antes = 0, resto = 0, temblor = 0, cartaT = 0, cuadro = 0, finT = 0;
+function preparaFondo() { T.arena(fondo, P.mapa, Math.min(3200, Math.round(AN * esc * dpr))); }
 function empieza(p, id) {
   despierto();
-  turno++; P = p; yoId = id; fx = []; resto = 0; finT = 0; temblor = 0; antes = performance.now(); $('fin').hidden = true; ver('juego'); suelta(); coloca(); preparaFondo(); marcador();
-  if (id < 0) avisa('Partida en curso', 'Entras en la siguiente ronda', 4); else avisa('A por 30 puntos', tactil ? 'Izquierda: mover. Derecha: apuntar y disparar.' : 'WASD para mover, ratón para apuntar y disparar.', 3);
+  turno++; P = p; yoId = id; fx = []; resto = 0; finT = 0; temblor = 0; muerte = null; mio = ''; firma = ''; antes = performance.now(); $('fin').hidden = $('muerte').hidden = true; $('carta').style.opacity = 0; ver('juego'); suelta(); coloca(); marcador();
+  cam = { x: AN / 2, y: AL / 2, corte: true }; presentado = false;
   cancelAnimationFrame(cuadro); cuadro = requestAnimationFrame(bucle);
 }
 $('salir').addEventListener('click', () => deja()); $('menu').addEventListener('click', () => deja());
-function avisa(t, sub, s = 1.8) { $('aviso').replaceChildren(t, nodo('small', sub)); $('aviso').style.opacity = 1; avisoT = s; }
+// Tarjeta con el dibujo del tanque: presentacion y cambio de arma
+let mio = '', firma = '', presentado = false;
+function carta(t, titulo, sub, s = 2) { const e = $('carta'); T.retrato(e.querySelector('canvas'), t.id, t.arma); e.querySelector('b').textContent = titulo; e.querySelector('small').textContent = sub; e.style.opacity = 1; cartaT = s; }
 const orden = () => [...P.tanques].sort((a, b) => b.puntos - a.puntos);
-let firma = '';
 function marcador() {
-  const yo = P.tanques[yoId], f = P.tanques.map(t => t.puntos + t.nombre).join() + yo?.arma + yoId; if (f === firma) return; firma = f;
-  $('marcador').replaceChildren(...orden().map(t => { const s = nodo('span', undefined, t === yo ? 'yo' : ''), i = nodo('i'); i.style.background = COLORES[t.id]; s.append(i, t === yo ? `Tú ${t.puntos}/${G.meta}` : W > 700 ? `${t.nombre.slice(0, 8)} ${t.puntos}` : t.puntos); return s; }));
-  $('arma').textContent = yo ? ARMAS[yo.arma].nombre : 'Mirando';
+  const yo = P.tanques[yoId], f = P.tanques.map(t => t.puntos + t.nombre).join() + yoId;
+  if (f !== firma) { firma = f;
+    $('marcador').replaceChildren(...orden().map(t => { const s = nodo('span', undefined, t === yo ? 'yo' : ''), i = nodo('i'); i.style.background = COLORES[t.id]; s.append(i, t === yo ? `Tú ${t.puntos}/${G.meta}` : W > 700 ? `${t.nombre.slice(0, 7)} ${t.puntos}` : t.puntos); return s; })); }
+  $('mia').hidden = !yo || yo.vida <= 0 || !!P.ganador; if (!yo || $('mia').hidden) return;
+  if (mio !== yo.arma + '-' + yoId) { mio = yo.arma + '-' + yoId; const w = ARMAS[yo.arma]; $('mia').style.setProperty('--mio', COLORES[yoId]); T.retrato($('mia').querySelector('canvas'), yoId, yo.arma); $('m-arma').textContent = w.nombre; $('m-pista').textContent = w.pista; }
+  if (yo.ret > retAntes + .3) tiro = performance.now(); retAntes = yo.ret;
+  $('carga').firstChild.style.transform = `scaleX(${Math.min(1, (performance.now() - tiro) / 1000 / ARMAS[yo.arma].cad)})`;
+}
+// Camara de muerte: quien, con que, cuanto pierdes y con que vuelves
+function mueres(s) {
+  const yo = P.tanques[yoId], au = P.tanques[s.autor], w = ARMAS[yo.arma]; muerte = { x: s.x, y: s.y, autor: au, t: 0 }; $('carta').style.opacity = 0; $('muerte').hidden = false;
+  T.retrato($('mu-asesino'), au.id, Math.max(0, ARMAS.findIndex(a => a.nombre === s.con))); $('mu-quien').textContent = 'Te ha eliminado ' + au.nombre; $('mu-como').textContent = `Con ${s.con}. ` + (s.pierde ? `Pierdes ${s.pierde} ${s.pierde === 1 ? 'punto' : 'puntos'}.` : 'No pierdes puntos: estabas a cero.');
+  T.retrato($('mu-nueva'), yo.id, yo.arma); $('mu-arma').textContent = w.nombre; $('mu-pista').textContent = w.pista;
 }
 
 // ---------- Controles ----------
@@ -152,7 +163,7 @@ function entrada(yo, dt) {
     a = Math.atan2(d.dy, d.dx); fuego = Math.hypot(d.dx, d.dy) > .45;
     let mejor = .17; const base = a; // ayuda de punteria suave, solo tactil
     for (const o of P.tanques) if (o !== yo && o.vida > 0 && P.ve(yo, o)) { const q = T.dif(base, Math.atan2(o.y - yo.y, o.x - yo.x)); if (Math.abs(q) < mejor) { mejor = Math.abs(q); a = base + q * .7; } }
-  } else if (raton.activo && !palos.izq) { a = Math.atan2((raton.y - oy) / esc - yo.y, (raton.x - ox) / esc - yo.x); fuego = raton.pulsa || teclas.has('Space'); }
+  } else if (raton.activo && !palos.izq) { a = Math.atan2((raton.y - H / 2) / esc + cam.y - yo.y, (raton.x - W / 2) / esc + cam.x - yo.x); fuego = raton.pulsa || teclas.has('Space'); }
   else { if (l > .2) a = yo.a + T.dif(yo.a, Math.atan2(my, mx)) * Math.min(1, dt * 7); fuego = teclas.has('Space'); }
   return { mx, my, a, fuego };
 }
@@ -162,44 +173,70 @@ function sucesos(lista) {
   const yo = P.tanques[yoId];
   for (const s of lista) {
     if (s.tipo === 'chispa') for (let i = 0; i < 4; i++) fx.push({ t: .25, d: .25, x: s.x, y: s.y, vx: (Math.random() - .5) * 300, vy: (Math.random() - .5) * 300, r: 6, c: s.c });
-    if (s.tipo === 'boom') { fx.push({ t: .35, d: .35, x: s.x, y: s.y, boom: s.r }); temblor = Math.max(temblor, 4); }
+    if (s.tipo === 'boom') { fx.push({ t: .35, d: .35, x: s.x, y: s.y, boom: s.r }); if (Math.hypot(s.x - cam.x, s.y - cam.y) < 550) temblor = Math.max(temblor, 5); }
     if (s.tipo === 'laser') fx.push({ ...s, t: .2, d: .2 });
     if (s.tipo === 'baja') { const v = P.tanques[s.v], au = P.tanques[s.autor]; if (!v || !au) continue;
       for (let i = 0; i < 16; i++) { const a = i * TAU / 16, q = 120 + Math.random() * 260; fx.push({ t: .7, d: .7, x: s.x, y: s.y, vx: Math.cos(a) * q, vy: Math.sin(a) * q, r: 7 + Math.random() * 9, c: i % 3 ? COLORES[v.id] : '#fff' }); }
-      if (au === yo) { avisa('+3 · ' + ARMAS[yo.arma].nombre, 'Has eliminado a ' + v.nombre); temblor = 5; }
-      if (v === yo) { avisa('−2 · ' + ARMAS[yo.arma].nombre, au.nombre + ' te eliminó con ' + s.con, 2.5); temblor = 9; }
+      if (au === yo && !P.ganador) { if (yo.vida > 0) carta(yo, `+${G.baja} · Has eliminado a ${v.nombre}`, `Nueva arma: ${ARMAS[yo.arma].nombre}. ${ARMAS[yo.arma].pista}.`, 2.4); temblor = 5; }
+      if (v === yo && !P.ganador) { mueres(s); temblor = 9; }
     }
   }
 }
 function resultados() {
-  const yo = P.tanques[yoId]; $('titulo').textContent = P.ganador === yo ? '¡Has ganado!' : 'Gana ' + P.ganador.nombre;
-  $('tabla').replaceChildren(...orden().map(t => { const r = nodo('tr', undefined, t === yo ? 'yo' : ''); r.append(...[t.nombre, t.bajas, t.muertes, t.puntos].map(v => nodo('td', v))); return r; }));
-  $('otra').hidden = modo === 'cliente'; $('fin-espera').hidden = modo !== 'cliente'; $('fin').hidden = false;
+  const yo = P.tanques[yoId], gana = P.ganador === yo, o = orden(); $('fin').className = gana ? '' : 'pierde'; $('muerte').hidden = true; $('carta').style.opacity = 0;
+  $('titulo').textContent = gana ? 'Victoria' : yo ? 'Derrota' : 'Fin'; $('fin').hidden = false; T.retrato($('f-tanque'), P.ganador.id, P.ganador.arma);
+  $('f-quien').textContent = gana ? '¡Has llegado a 30 puntos!' : `Gana ${P.ganador.nombre}.` + (yo ? ` Has quedado ${o.indexOf(yo) + 1}.º con ${yo.puntos} ${yo.puntos === 1 ? 'punto' : 'puntos'}.` : '');
+  $('tabla').replaceChildren(...o.map(t => { const r = nodo('tr', undefined, t === yo ? 'yo' : ''), n = nodo('td'), i = nodo('i'); i.style.background = COLORES[t.id]; n.append(i, t === yo ? t.nombre + ' (tú)' : t.nombre); r.append(n, ...[t.bajas, t.muertes, t.puntos].map(v => nodo('td', v))); return r; }));
+  $('otra').hidden = modo === 'cliente'; $('fin-espera').hidden = modo !== 'cliente';
 }
 
 // ---------- Dibujo ----------
 function barraVida(t, propio) { const w = propio ? 64 : 54; g.fillStyle = 'rgba(29,20,48,.8)'; g.fillRect(t.x - w / 2, t.y - 55, w, 11); g.fillStyle = propio ? '#fff' : COLORES[t.id]; g.fillRect(t.x - w / 2 + 2.5, t.y - 52.5, (w - 5) * t.vida / G.vida, 6); }
+// Siempre centrada en el tanque, tambien en los bordes del mapa, para que nunca quede bajo los dedos
+function mueveCamara(dt) {
+  const yo = P.tanques[yoId]; let x, y, k = 5;
+  if (P.ganador) { x = P.ganador.x; y = P.ganador.y; k = 4; }
+  else if (muerte) { muerte.t += dt; const a = muerte.autor; if (muerte.t < .45) { x = muerte.x; y = muerte.y; } else { x = a.x; y = a.y; k = 6; } if (yo && yo.vida > 0) { muerte = null; $('muerte').hidden = true; cam.corte = true; } }
+  if (!P.ganador && !muerte) { const o = yo || P.tanques[0]; x = o.x + Math.cos(o.a) * 45 + o.vx * .12; y = o.y + Math.sin(o.a) * 30 + o.vy * .1; }
+  if (cam.corte && (modo !== 'cliente' || P.real)) { cam.x = x; cam.y = y; cam.corte = false; if (yo) fx.push({ t: .7, d: .7, aro: true, x: yo.x, y: yo.y }); }
+  const q = 1 - Math.exp(-dt * k); cam.x += (x - cam.x) * q; cam.y += (y - cam.y) * q; // suave, igual a cualquier fps
+}
+function minimapa() {
+  const w = Math.min(150, W * .17), h = w * AL / AN, x = W - w - Math.max(10, W * .02), y = 42, e = w / AN; g.globalAlpha = .82; g.fillStyle = '#1d1430'; g.beginPath(); g.roundRect(x - 3, y - 3, w + 6, h + 6, 6); g.fill(); g.drawImage(minis[MAPAS.indexOf(P.mapa)], x, y, w, h); g.globalAlpha = 1;
+  const yo = P.tanques[yoId]; for (const t of P.tanques) if (t.vida > 0 && t !== yo && !(yo && P.oculto(yo, t))) { T.disco(g, x + t.x * e, y + t.y * e, 4.5, '#1d1430'); T.disco(g, x + t.x * e, y + t.y * e, 3.2, COLORES[t.id]); }
+  if (yo && yo.vida > 0) { T.disco(g, x + yo.x * e, y + yo.y * e, 6.5, '#1d1430'); T.disco(g, x + yo.x * e, y + yo.y * e, 5, '#fff'); T.disco(g, x + yo.x * e, y + yo.y * e, 3, COLORES[yo.id]); }
+}
 function dibuja(dt) {
-  const yo = P.tanques[yoId], m = P.mapa, E = ESTILOS[m.estilo], vivo = yo && yo.vida > 0;
+  const yo = P.tanques[yoId], m = P.mapa, E = ESTILOS[m.estilo], vivo = yo && yo.vida > 0; mueveCamara(dt);
   temblor = quieto ? 0 : Math.max(0, temblor - dt * 30); const tx = (Math.random() - .5) * temblor, ty = (Math.random() - .5) * temblor;
   g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = E.fuera; g.fillRect(0, 0, c.width, c.height);
-  const e = esc * dpr; g.setTransform(e, 0, 0, e, (ox + tx) * dpr, (oy + ty) * dpr);
-  g.fillStyle = E.trazo || '#c9965c'; g.beginPath(); g.roundRect(-9, -9, AN + 18, AL + 18, 14); g.fill();
+  const e = esc * dpr, mw = W / 2 / esc + 30, mh = H / 2 / esc + 30, v = [cam.x - mw, cam.y - mh, cam.x + mw, cam.y + mh], cerca = t => t.x > v[0] - 60 && t.x < v[2] + 60 && t.y > v[1] - 60 && t.y < v[3] + 60;
+  g.setTransform(e, 0, 0, e, c.width / 2 - cam.x * e + tx * dpr, c.height / 2 - cam.y * e + ty * dpr);
+  T.exterior(g, m, v); g.fillStyle = E.trazo ? '#2a1d3a' : '#c9965c'; g.beginPath(); g.roundRect(-14, -14, AN + 28, AL + 28, 20); g.fill();
   g.drawImage(fondo, 0, 0, AN, AL);
   g.save(); g.beginPath(); g.rect(0, 0, AN, AL); g.clip();
-  for (const x of P.minas) T.mina(g, x, P.t);
-  if (vivo) { g.strokeStyle = '#fff'; g.globalAlpha = .75; g.lineWidth = 5; g.beginPath(); g.arc(yo.x, yo.y, 41, 0, TAU); g.stroke(); g.globalAlpha = 1; }
-  for (const t of P.tanques) if (t.vida > 0 && !(yo && t !== yo && P.oculto(yo, t))) { T.tanque(g, t, E.trazo); if (t === yo ? t.vida < G.vida : true) barraVida(t, t === yo); }
-  for (const b of P.balas) T.bala(g, b, E.trazo);
-  T.muros(g, m); T.matas(g, m, vivo ? yo : null); efectos(); g.restore();
+  for (const x of P.minas) if (cerca(x)) T.mina(g, x, P.t);
+  if (vivo) { g.strokeStyle = '#fff'; g.lineWidth = 9; g.beginPath(); g.arc(yo.x, yo.y, 42, 0, TAU); g.stroke(); g.strokeStyle = COLORES[yo.id]; g.lineWidth = 4; g.stroke(); }
+  const vistos = P.tanques.filter(t => t.vida > 0 && cerca(t) && (t === yo || !yo || muerte || P.ganador || !P.oculto(yo, t)));
+  for (const t of vistos) T.tanque(g, t, E.trazo);
+  if (muerte && muerte.autor.vida > 0) { const a = muerte.autor, r = 48 + Math.sin(P.t * 8) * 4; g.strokeStyle = '#ff4d4d'; g.lineWidth = 7; g.beginPath(); g.arc(a.x, a.y, r, 0, TAU); g.stroke(); }
+  if (muerte) { g.strokeStyle = '#ff4d4d'; g.lineWidth = 9; g.lineCap = 'round'; const { x, y } = muerte; g.beginPath(); g.moveTo(x - 20, y - 20); g.lineTo(x + 20, y + 20); g.moveTo(x + 20, y - 20); g.lineTo(x - 20, y + 20); g.stroke(); }
+  for (const b of P.balas) if (cerca(b)) T.bala(g, b, E.trazo);
+  T.muros(g, m, v); T.matas(g, m, vivo ? yo : null, v); efectos(); g.restore();
+  // Nombres y vida por encima de todo; el propio se marca con una flecha
+  g.textAlign = 'center'; g.font = '800 19px Nunito,sans-serif'; g.lineJoin = 'round';
+  for (const t of vistos) { barraVida(t, t === yo); if (t === yo) { const y = t.y - 74 + (quieto ? 0 : Math.sin(performance.now() / 180) * 4); g.fillStyle = '#fff'; g.strokeStyle = '#1d1430'; g.lineWidth = 6; g.beginPath(); g.moveTo(t.x - 14, y - 14); g.lineTo(t.x + 14, y - 14); g.lineTo(t.x, y + 4); g.closePath(); g.stroke(); g.fill(); }
+    else { g.strokeStyle = '#1d1430'; g.lineWidth = 5; g.fillStyle = '#fff'; g.strokeText(t.nombre, t.x, t.y - 63); g.fillText(t.nombre, t.x, t.y - 63); } }
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  if (tactil && !raton.activo && yo && !P.ganador) for (const [n, x] of [['izq', 78], ['der', W - 78]]) { const p = palos[n], X = p ? p.x : x, Y = p ? p.y : H - 78;
+  if (!muerte && !P.ganador) minimapa();
+  if (tactil && !raton.activo && yo && !muerte && !P.ganador) for (const [n, x] of [['izq', 84], ['der', W - 84]]) { const p = palos[n], X = p ? p.x : x, Y = p ? p.y : H - 80;
     g.globalAlpha = p ? .55 : .35; g.lineWidth = 4; g.strokeStyle = '#fff'; g.beginPath(); g.arc(X, Y, RAD, 0, TAU); g.stroke(); T.disco(g, X + (p ? p.dx * RAD : 0), Y + (p ? p.dy * RAD : 0), 21, n === 'der' ? '#ff4d4d' : '#fff'); g.globalAlpha = 1; }
-  if (yo && !vivo && !P.ganador) { g.fillStyle = '#fff'; g.strokeStyle = '#1d1430'; g.lineWidth = 8; g.lineJoin = 'round'; g.font = '64px "Lilita One",sans-serif'; g.textAlign = 'center'; const n = Math.ceil(yo.espera) || 1; g.strokeText(n, W / 2, H / 2 + 30); g.fillText(n, W / 2, H / 2 + 30); }
+  if (P.t < 0) { g.fillStyle = '#fff'; g.strokeStyle = '#1d1430'; g.lineWidth = 10; g.font = '84px "Lilita One",sans-serif'; const n = Math.min(3, Math.ceil(-P.t)); g.strokeText(n, W / 2, H * .75); g.fillText(n, W / 2, H * .75); }
 }
 function efectos() {
   for (const f of fx) { const k = f.t / f.d; g.globalAlpha = Math.min(1, k * 1.6);
-    if (f.boom) { T.disco(g, f.x, f.y, f.boom * (1.1 - k * .6), '#ff8a3d'); T.disco(g, f.x, f.y, f.boom * (1 - k * .4) * k, '#fff3a8'); }
+    if (f.aro) { g.strokeStyle = '#fff'; g.lineWidth = 8 * k; g.beginPath(); g.arc(f.x, f.y, 40 + (1 - k) * 130, 0, TAU); g.stroke(); }
+    else if (f.boom) { T.disco(g, f.x, f.y, f.boom * (1.1 - k * .6), '#ff8a3d'); T.disco(g, f.x, f.y, f.boom * (1 - k * .4) * k, '#fff3a8'); }
     else if (f.tipo === 'laser') { g.lineCap = 'round'; for (const [w, col] of [[20, '#ff4fd8'], [8, '#fff']]) { g.lineWidth = w * k; g.strokeStyle = col; g.beginPath(); g.moveTo(f.x, f.y); g.lineTo(f.x2, f.y2); g.stroke(); } }
     else T.disco(g, f.x, f.y, f.r * k, f.c); }
   g.globalAlpha = 1;
@@ -211,10 +248,14 @@ function bucle(ahora) {
   while (resto >= 1 / 60) { if (yo) ent[yoId] = entrada(yo, 1 / 60); P.paso(1 / 60, ent); resto -= 1 / 60; for (const t of P.tanques) t.rueda = (t.rueda || 0) + Math.hypot(t.vx, t.vy) / 60; }
   if (modo === 'cliente' && yo && ent[yoId]) red.envia(ent[yoId]);
   const nuevos = P.sucesos.splice(0); if (modo === 'host') red.emite(P, nuevos); sucesos(nuevos); marcador();
-  if (modo === 'cliente' && performance.now() - red.visto > 2500 && !P.ganador) avisa('Sin señal', 'Esperando al anfitrión…', .5);
+  if (modo === 'cliente' && performance.now() - red.visto > 2500 && !P.ganador) { if (yo) carta(yo, 'Sin señal', 'Esperando al anfitrión…', .5); }
   for (const f of fx) { f.t -= dt; if (f.vx !== undefined) { f.x += f.vx * dt; f.y += f.vy * dt; } } fx = fx.filter(f => f.t > 0);
-  if (avisoT > 0 && (avisoT -= dt) <= 0) $('aviso').style.opacity = 0;
-  if (P.ganador && !finT) { finT = 1.1; suelta(); }
+  if (!presentado && (modo !== 'cliente' || P.real)) { presentado = true;
+    if (yo) carta(yo, 'Eres el tanque ' + T.NOMBRE_COLOR[yo.id], P.t < 0 ? `Empiezas con ${ARMAS[yo.arma].nombre}. ${tactil ? 'Izquierda: mover. Derecha: disparar.' : 'WASD para mover, ratón para disparar.'}` : 'Has entrado en una partida en curso.', 3.4);
+    else { const o = P.tanques[0]; carta(o, 'Partida en curso', 'Entras en la siguiente ronda.', 4); } }
+  if (cartaT > 0 && (cartaT -= dt) <= 0) $('carta').style.opacity = 0;
+  if (muerte && yo) $('mu-reloj').style.transform = `scaleX(${Math.max(0, Math.min(1, yo.espera / G.reaparecer))})`;
+  if (P.ganador && !finT) { finT = 1.6; suelta(); $('muerte').hidden = true; muerte = null; }
   if (finT > 0 && (finT -= dt) <= 0) { finT = -1; resultados(); }
   dibuja(dt);
 }

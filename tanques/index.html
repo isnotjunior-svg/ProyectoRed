@@ -55,17 +55,32 @@ label{display:block;font-size:14px}
 #barra{position:absolute;top:3px;left:max(8px,2cqw);right:max(8px,2cqw);height:32px;display:flex;gap:5px;align-items:center;color:#fff;pointer-events:none}
 #barra span{display:flex;align-items:center;gap:5px;background:rgba(29,20,48,.78);border-radius:9px;padding:0 8px 0 5px;font-size:15px;line-height:26px;white-space:nowrap}
 #barra i{width:14px;height:14px;border-radius:5px;flex:none}
-#barra .yo{background:#fff;color:var(--ink)}
+#barra .yo{background:#fff;color:var(--ink);font-size:18px}
 #marcador{display:flex;gap:5px;flex:1;overflow:hidden}
 #salir{pointer-events:auto;min-height:32px;width:48px;padding:0;font-size:17px;border-radius:9px;background:rgba(29,20,48,.78)}
-#aviso{position:absolute;pointer-events:none;color:#fff;left:0;right:0;top:20%;text-align:center;font-size:30px;padding:0 16px;text-shadow:0 3px 0 #1d1430,0 0 8px #1d1430;opacity:0;transition:opacity .2s}
-#aviso small{display:block;font:800 16px/1.4 Nunito,sans-serif}
+#carta{position:absolute;left:50%;top:44px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;background:#fff;color:var(--ink);border-radius:16px;padding:7px 18px 7px 9px;pointer-events:none;opacity:0;transition:opacity .18s;max-width:56cqw;border:4px solid var(--ink)}
+#carta canvas,#mia canvas,#muerte canvas{flex:none;border-radius:10px;background:#ffe3a8}
+#carta canvas{width:86px;height:54px}
+#carta b,#muerte b{display:block;font:400 21px/1.1 "Lilita One",sans-serif}
+#carta small{display:block;font:800 14px/1.25 Nunito,sans-serif;margin-top:2px}
+#mia{position:absolute;left:50%;bottom:9px;transform:translateX(-50%);display:flex;gap:10px;align-items:center;background:rgba(29,20,48,.84);color:#fff;border-radius:14px;padding:6px 14px 6px 6px;pointer-events:none;border:3px solid var(--mio,#fff)}
+#mia canvas{width:62px;height:40px}
+#mia b{display:block;font:400 18px/1.1 "Lilita One",sans-serif;white-space:nowrap}
+#mia small{display:block;font:800 13px/1.2 Nunito,sans-serif;white-space:nowrap}
+#carga{height:6px;border-radius:3px;background:rgba(255,255,255,.25);margin-top:4px;overflow:hidden}#carga i{display:block;height:100%;width:100%;background:#ffd23f;transform-origin:0 0}
+#muerte{position:absolute;inset:0;pointer-events:none;color:#fff;display:flex;flex-direction:column;justify-content:space-between}
+#muerte>div{background:#1d1430;padding:9px 16px;display:flex;gap:14px;align-items:center;justify-content:center;min-height:68px}
+#muerte canvas{width:78px;height:50px}#muerte b{font-size:24px}#muerte small{font:800 15px/1.25 Nunito,sans-serif}
+#muerte .reloj{height:5px;min-height:0;padding:0;background:#ff4d4d;transform-origin:0 0}
 #fin{position:absolute;inset:0;display:grid;place-items:center;background:rgba(29,20,48,.72);padding:10px;overflow:auto}
-#fin>div{background:#fff;border-radius:22px;padding:18px 22px;width:min(100%,640px);display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:22px;align-items:center}
+#fin>div{background:#fff;border-radius:22px;overflow:hidden;width:min(100%,690px);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr)}
+#fin .res{padding:16px;display:grid;gap:4px;align-content:center;justify-items:center;text-align:center;background:#ffc53d}#fin.pierde .res{background:#4b3a78;color:#fff}
+#titulo{font-size:clamp(34px,12cqh,54px)}#fin .res canvas{width:150px;height:94px}#fin .res p{font-size:15px}
+#fin .det{padding:12px 16px}#fin .fila{margin-top:8px}#fin .fila button{padding:8px;font-size:17px}
 #fin table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-#fin td,#fin th{padding:4px;text-align:right}#fin td:first-child,#fin th:first-child{text-align:left}#fin th{font-size:13px}
+#fin td,#fin th{padding:4px;text-align:right}#fin td i{display:inline-block;width:14px;height:14px;border-radius:5px;margin-right:7px;vertical-align:-2px}#fin td:first-child,#fin th:first-child{text-align:left}#fin th{font-size:13px}
 #fin tr.yo td{background:#ffe3a8}
-@media(prefers-reduced-motion:reduce){#aviso{transition:none}}
+@media(prefers-reduced-motion:reduce){#carta{transition:none}}
 </style>
 </head>
 <body>
@@ -91,16 +106,20 @@ label{display:block;font-size:14px}
 <section id="ruleta" hidden><div class="dos"><canvas id="rueda" role="img" aria-label="Ruleta de mapas"></canvas><div><h2 id="r-nombre" role="status"></h2><canvas id="mini"></canvas></div></div></section>
 <section id="juego" hidden>
   <canvas id="lienzo"></canvas>
-  <div id="barra" class="num"><div id="marcador"></div><span id="arma"></span><button id="salir" aria-label="Salir">✕</button></div>
-  <div id="aviso" class="num" role="status"></div>
-  <div id="fin" hidden><div><div><h2 id="titulo"></h2><table><thead><tr><th>Tanque</th><th>Bajas</th><th>Muertes</th><th>Puntos</th></tr></thead><tbody id="tabla"></tbody></table></div><div class="pila"><button id="otra">Otra ronda</button><p id="fin-espera">El anfitrión lanza la siguiente ronda.</p><button class="c" id="menu">Salir</button></div></div></div>
+  <div id="barra" class="num"><div id="marcador"></div><button id="salir" aria-label="Salir">✕</button></div>
+  <div id="mia"><canvas></canvas><div><b id="m-arma"></b><small id="m-pista"></small><div id="carga"><i></i></div></div></div>
+  <div id="carta" role="status"><canvas></canvas><div><b></b><small></small></div></div>
+  <div id="muerte" hidden><div><canvas id="mu-asesino"></canvas><div><b id="mu-quien"></b><small id="mu-como"></small></div></div>
+    <div style="position:relative"><small>Vuelves con</small><canvas id="mu-nueva"></canvas><div><b id="mu-arma"></b><small id="mu-pista"></small></div><i id="mu-reloj" class="reloj" style="position:absolute;left:0;top:0;width:100%"></i></div></div>
+  <div id="fin" hidden><div><div class="res"><h2 id="titulo"></h2><canvas id="f-tanque"></canvas><p id="f-quien"></p></div>
+    <div class="det"><table><thead><tr><th>Tanque</th><th>Bajas</th><th>Muertes</th><th>Puntos</th></tr></thead><tbody id="tabla"></tbody></table><p id="fin-espera">El anfitrión lanza la siguiente ronda.</p><div class="fila"><button id="otra">Otra ronda</button><button class="c" id="menu">Salir</button></div></div></div></div>
 </section>
 </div>
-<script src="mundos.js?v=0.4"></script>
-<script src="sim.js?v=0.4"></script>
-<script src="dibujo.js?v=0.4"></script>
-<script src="red.js?v=0.4"></script>
-<script src="rele.js?v=0.4"></script>
-<script src="juego.js?v=0.4"></script>
+<script src="mundos.js?v=0.5"></script>
+<script src="sim.js?v=0.5"></script>
+<script src="dibujo.js?v=0.5"></script>
+<script src="red.js?v=0.5"></script>
+<script src="rele.js?v=0.5"></script>
+<script src="juego.js?v=0.5"></script>
 </body>
 </html>

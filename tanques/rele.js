@@ -3,7 +3,7 @@
 {
 const T = globalThis.TANQUES, enc = new TextEncoder(), dec = new TextDecoder();
 T.RELES = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
-const RAIZ = 'tanques-azar-2/', azar = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
+const RAIZ = 'tanques-azar-' + T.VERSION + '/', azar = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
 const texto = s => { const b = enc.encode(s); return [b.length >> 8, b.length & 255, ...b]; };
 const paquete = (tipo, cuerpo) => { const n = []; let l = cuerpo.length; do { let b = l % 128; l = l / 128 | 0; if (l) b |= 128; n.push(b); } while (l); const u = new Uint8Array(1 + n.length + cuerpo.length); u[0] = tipo; u.set(n, 1); u.set(cuerpo, 1 + n.length); return u; };
 

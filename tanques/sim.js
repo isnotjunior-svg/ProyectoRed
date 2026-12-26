@@ -49,7 +49,7 @@ class Partida {
     this.mapa = MAPAS.find(m => m.id === idMapa) || MAPAS[0];
     this.nivel = NIVEL[nivel] || NIVEL.normal;
     this.solidos = [...this.mapa.muros, ...this.mapa.agua];
-    this.t = 0; this.balas = []; this.minas = []; this.sucesos = []; this.ganador = null;
+    this.t = -G.previa; this.balas = []; this.minas = []; this.sucesos = []; this.ganador = null;
     this.libre = Array.from({ length: N * F }, (_, i) => { const x = (i % N + .5) * C, y = ((i / N | 0) + .5) * C;
       return !this.solidos.some(m => choque(m, x, y, G.radio + 2)); });
     this.tanques = [];
@@ -79,11 +79,11 @@ class Partida {
     v.vida -= dano; v.golpe = 1; v.mal = 0;
     if (v.bot && !v.ia.blanco) v.ia.meta = [autor.x, autor.y], v.ia.girar = Math.atan2(autor.y - v.y, autor.x - v.x), v.ia.giroT = .8;
     if (v.vida > 0) return;
-    v.vida = 0; v.muertes++; v.espera = G.reaparecer; v.puntos = Math.max(0, v.puntos + G.muerte);
+    v.vida = 0; v.muertes++; const pierde = Math.min(v.puntos, -G.muerte); v.espera = G.reaparecer; v.puntos = Math.max(0, v.puntos + G.muerte);
     autor.bajas++; autor.puntos = Math.min(G.meta, autor.puntos + G.baja);
     const con = ARMAS[autor.arma].nombre;
     this.cambiaArma(v); this.cambiaArma(autor);
-    this.sucesos.push({ tipo: 'baja', x: v.x, y: v.y, v: v.id, autor: autor.id, con });
+    this.sucesos.push({ tipo: 'baja', x: v.x, y: v.y, v: v.id, autor: autor.id, con, pierde });
     if (autor.puntos >= G.meta) { this.ganador = autor; this.sucesos.push({ tipo: 'fin' }); }
   }
   explota(x, y, w, autor) {
@@ -135,10 +135,12 @@ class Partida {
     const q = t.ia, w = ARMAS[t.arma]; q.piensa -= dt; q.giroT = (q.giroT || 0) - dt;
     if (q.piensa <= 0) {
       q.piensa = .15;
-      const v = this.tanques.filter(o => o !== t && o.vida > 0 && o.escudo <= 0 && this.ve(t, o)).sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0] || null;
+      const v = this.tanques.filter(o => o !== t && o.vida > 0 && o.escudo <= 0 && Math.abs(o.x - t.x) < G.vistaX && Math.abs(o.y - t.y) < G.vistaY && this.ve(t, o)).sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0] || null;
       if (v !== q.blanco) { if (v && !q.blanco) q.desde = this.t; q.blanco = v; }
       if (v) q.meta = [v.x, v.y];
-      if (!q.meta || Math.hypot(q.meta[0] - t.x, q.meta[1] - t.y) < 60) q.meta = this.mapa.salidas[Math.random() * this.mapa.salidas.length | 0].slice();
+      if (!q.meta || Math.hypot(q.meta[0] - t.x, q.meta[1] - t.y) < 60) { // sin rival a la vista: suele ir hacia el mas cercano, y si no, de paseo
+        const o = this.tanques.filter(o => o !== t && o.vida > 0).sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0];
+        q.meta = o && Math.random() < .6 ? [o.x, o.y] : this.mapa.salidas[Math.random() * this.mapa.salidas.length | 0].slice(); }
       if (Math.random() < .06) q.lado *= -1;
       const d = v ? Math.hypot(v.x - t.x, v.y - t.y) : 0;
       if (v && d < w.pref * 1.15) { const ux = (v.x - t.x) / d, uy = (v.y - t.y) / d, k = d < w.pref * .65 ? -1 : 0; q.dir = [-uy * q.lado + ux * k, ux * q.lado + uy * k]; }
@@ -170,7 +172,7 @@ class Partida {
   // entradas[id] = { mx, my, a, fuego }
   paso(dt, entradas = {}) {
     if (this.ganador) return;
-    this.t += dt;
+    this.t += dt; if (this.t < 0) return; // cuenta atras: todos quietos
     for (const t of this.tanques) {
       t.golpe = Math.max(0, t.golpe - dt * 6); t.ret = Math.max(0, t.ret - dt * 7); t.visto -= dt; t.cd -= dt;
       if (t.vida <= 0) { t.espera -= dt; if (t.espera <= 0) this.aparece(t); continue; }
