@@ -10,7 +10,9 @@ let cargando = null;
 const carga = () => cargando ||= new Promise((ok, mal) => { if (globalThis.Peer) return ok(); const s = document.createElement('script'); s.src = 'peerjs.min.js'; s.onload = ok; s.onerror = () => { cargando = null; mal(new Error('red')); }; document.head.append(s); });
 const nuevoPeer = id => new Promise((ok, mal) => {
   const p = new Peer(id, T.PEER || {}), fin = setTimeout(() => { p.destroy(); mal(new Error('red')); }, 12000);
-  p.once('open', () => { clearTimeout(fin); ok(p); }); p.once('error', e => { clearTimeout(fin); p.destroy(); mal(new Error(e.type || 'red')); });
+  // Este manejador solo vale para el arranque: despues, un corte de red no debe destruir la sala
+  const mala = e => { clearTimeout(fin); p.destroy(); mal(new Error(e.type || 'red')); };
+  p.once('error', mala); p.once('open', () => { clearTimeout(fin); p.off('error', mala); ok(p); });
 });
 
 // ---------- Anfitrion ----------
@@ -24,9 +26,14 @@ class Anfitrion {
     }
     if (this.cerrado) return this.peer.destroy();
     this.peer.on('connection', c => this.llega(c));
-    this.peer.on('disconnected', () => setTimeout(() => { if (!this.peer.destroyed) this.peer.reconnect(); }, 2000));
+    this.peer.on('disconnected', () => setTimeout(() => this.revive(), 500));
     this.peer.on('error', () => {});
+    this.reloj = setInterval(() => this.revive(), 4000);
   }
+  // Vuelve a registrar la sala con el mismo codigo; las conexiones ya abiertas no se tocan
+  revive() { const p = this.peer; if (p && !this.cerrado && !p.destroyed && p.disconnected) p.reconnect(); }
+  // Al volver de otra app el socket puede estar muerto sin que el navegador avise: se renueva siempre
+  vuelve() { const p = this.peer; if (!p || p.destroyed) return; if (p.disconnected) this.revive(); else p.disconnect(); }
   llega(c) {
     c.on('open', () => {
       // Con partida en marcha ocupa el puesto de un bot; si no hay, espera a la siguiente
@@ -69,7 +76,7 @@ class Anfitrion {
       M: P.minas.map(m => [r0(m.x), r0(m.y), m.autor.id, m.arma > 0 ? 1 : 0]) };
     for (const j of this.jugadores) if (j.con && (j.con.dataChannel?.bufferedAmount || 0) < 40000) { this.manda(j, { ...e, E: j.sucesos.splice(0, 60) }); }
   }
-  cierra() { this.cerrado = true; this.todos(() => ({ k: 'cierre' })); const p = this.peer; setTimeout(() => p?.destroy(), 300); }
+  cierra() { this.cerrado = true; clearInterval(this.reloj); this.todos(() => ({ k: 'cierre' })); const p = this.peer; setTimeout(() => p?.destroy(), 300); }
 }
 
 // ---------- Invitado ----------
@@ -100,17 +107,37 @@ class Espejo extends Partida {
   }
 }
 class Invitado {
-  constructor(nombre) { this.nombre = nombre; this.q = 0; this.uq = {}; this.P = null; this.id = -1; this.visto = 0; for (const k of ['alCambiar', 'alGirar', 'alEmpezar', 'alCaer']) this[k] = () => {}; }
+  constructor(nombre) { this.nombre = nombre; this.q = 0; this.uq = {}; this.P = null; this.id = -1; this.visto = 0; for (const k of ['alCambiar', 'alGirar', 'alEmpezar', 'alCaer', 'alEsperar']) this[k] = () => {}; }
+  // El anfitrion puede estar un momento en otra app (iOS congela la pagina): se insiste durante 90 s
   async entra(codigo) {
-    await carga(); this.codigo = codigo; this.peer = await nuevoPeer(undefined);
-    if (this.cerrado) return this.peer.destroy();
-    await new Promise((ok, mal) => {
-      const fin = setTimeout(() => mal(new Error('sin-ruta')), 15000);
-      this.peer.on('error', e => { clearTimeout(fin); mal(new Error(e.type)); });
-      this.con = this.peer.connect(PREFIJO + codigo, { reliable: false, serialization: 'json', metadata: { nombre: this.nombre } });
-      this.con.on('data', d => { if (d?.k === 'lleno') { clearTimeout(fin); mal(new Error('lleno')); } else if (d?.k === 'sala') { clearTimeout(fin); ok(); } this.recibe(d); });
-      this.con.on('close', () => this.cae()); 
-    }).catch(e => { this.cierra(); throw e; });
+    this.codigo = codigo; const tope = performance.now() + 90000;
+    for (let i = 1; ; i++) {
+      try {
+        await carga(); if (!this.peer || this.peer.destroyed || this.peer.disconnected) { this.peer?.destroy(); this.peer = await nuevoPeer(undefined); this.peer.on('error', () => {}); }
+        if (this.cerrado) throw new Error('cancelado');
+        return await this.intento(codigo);
+      } catch (e) {
+        if (this.cerrado) { this.peer?.destroy(); throw new Error('cancelado'); }
+        if (e.message === 'lleno' || performance.now() > tope || (e.message === 'red' && i > 2)) { this.cierra(); throw e; }
+        this.alEsperar(e.message); await new Promise(ok => setTimeout(ok, 1000));
+      }
+    }
+  }
+  intento(codigo) {
+    return new Promise((ok, mal) => {
+      const con = this.peer.connect(PREFIJO + codigo, { reliable: false, serialization: 'json', metadata: { nombre: this.nombre } }); let dentro = false;
+      if (!con) return mal(new Error('red'));
+      const falla = m => { if (dentro) return; clearTimeout(fin); this.peer.off('error', alError); mal(new Error(m)); try { con.close(); } catch {} };
+      const alError = e => falla(e.type), fin = setTimeout(() => falla('sin-ruta'), 12000);
+      this.peer.on('error', alError);
+      con.on('error', () => falla('sin-ruta'));
+      con.on('data', d => {
+        if (d?.k === 'lleno') return falla('lleno');
+        if (!dentro) { if (this.cerrado) return falla('cancelado'); dentro = true; clearTimeout(fin); this.peer.off('error', alError); this.con = con; ok(); }
+        this.recibe(d);
+      });
+      con.on('close', () => { if (dentro) this.cae(); else falla('sin-ruta'); });
+    });
   }
   cae() { if (!this.cerrado) { this.cierra(); this.alCaer(); } }
   recibe(d) {

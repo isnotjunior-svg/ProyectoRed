@@ -82,7 +82,7 @@ label{display:block;font-size:14px}
 <section id="unirse" hidden><form id="f-unirse"><h2>Unirse a una sala</h2><label for="clave">Código de 4 letras</label><input id="clave" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false">
   <p class="error" id="error2" role="alert" hidden></p><div class="fila"><button type="button" class="c" id="volver">Volver</button><button id="entrar">Entrar</button></div></form></section>
 <section id="sala" hidden><div class="dos">
-  <div><p>Código de la sala</p><div class="num" id="codigo"></div><button class="b" id="copiar">Copiar enlace</button></div>
+  <div><p>Código de la sala</p><div class="num" id="codigo"></div><button class="b" id="copiar">Invitar</button></div>
   <div class="pila"><ul id="lista"></ul><button class="c" id="bots" aria-pressed="true">Rellenar con bots: sí</button><button id="girar">Girar la ruleta</button><p id="espera">El anfitrión girará la ruleta cuando estéis todos.</p><button class="c" id="dejar">Salir de la sala</button></div>
 </div></section>
 <section id="ruleta" hidden><div class="dos"><canvas id="rueda" role="img" aria-label="Ruleta de mapas"></canvas><div><h2 id="r-nombre" role="status"></h2><canvas id="mini"></canvas></div></div></section>
@@ -93,10 +93,10 @@ label{display:block;font-size:14px}
   <div id="fin" hidden><div><div><h2 id="titulo"></h2><table><thead><tr><th>Tanque</th><th>Bajas</th><th>Muertes</th><th>Puntos</th></tr></thead><tbody id="tabla"></tbody></table></div><div class="pila"><button id="otra">Otra ronda</button><p id="fin-espera">El anfitrión lanza la siguiente ronda.</p><button class="c" id="menu">Salir</button></div></div></div>
 </section>
 </div>
-<script src="mundos.js"></script>
-<script src="sim.js"></script>
-<script src="dibujo.js"></script>
-<script src="red.js"></script>
-<script src="juego.js"></script>
+<script src="mundos.js?v=3"></script>
+<script src="sim.js?v=3"></script>
+<script src="dibujo.js?v=3"></script>
+<script src="red.js?v=3"></script>
+<script src="juego.js?v=3"></script>
 </body>
 </html>

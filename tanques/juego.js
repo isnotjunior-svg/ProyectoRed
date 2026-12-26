@@ -34,27 +34,37 @@ function desfile() { const d = $('desfile'), w = d.clientWidth; if (!w) return; 
   ARMAS.forEach((_, i) => { q.save(); q.translate(w * 2 * (i + .42) / 10, 76); q.scale(e, e); T.tanque(q, { x: 0, y: 0, a: 0, h: 0, id: i % 6, arma: i }, '#2a1d3a'); q.restore(); }); }
 
 // ---------- Salas ----------
-const AVISOS = { lleno: 'La sala está llena (6 jugadores).', 'peer-unavailable': 'No existe ninguna sala con ese código.', 'sin-ruta': 'No se pudo conectar con el anfitrión. Probad los dos con la misma wifi.' };
+const AVISOS = { lleno: 'La sala está llena (6 jugadores).', 'peer-unavailable': 'No encuentro la sala. Revisa el código y que tu amigo tenga el juego abierto en pantalla.', 'sin-ruta': 'La sala existe, pero vuestras redes no dejan conectar. Poned los dos móviles en la misma wifi.' };
 const enClaude = () => !!window.claude;
-const textoError = e => AVISOS[e.message] || (enClaude() ? 'Dentro de Claude no se permiten conexiones P2P. Funcionará en la versión de GitHub Pages.' : 'No hay conexión con el servicio de salas. Inténtalo de nuevo.');
+const textoError = e => (AVISOS[e.message] && !enClaude() ? AVISOS[e.message] : '') || (enClaude() ? 'Dentro de Claude no se permiten conexiones P2P. Funcionará en la versión de GitHub Pages.' : 'No hay conexión con el servicio de salas. Inténtalo de nuevo. (' + e.message + ')');
 function fallo(id, txt) { $(id).textContent = txt; $(id).hidden = !txt; }
-function deja(txt = '') { turno++; cancelAnimationFrame(cuadro); red?.cierra(); red = null; P = null; modo = 'solo'; ocupado(false); ver('inicio'); fallo('error', txt); if (location.hash) history.replaceState(null, '', location.pathname + location.search); }
+let intento = null; // invitado que aun esta conectando
+function deja(txt = '') { turno++; intento?.cierra(); intento = null; cancelAnimationFrame(cuadro); red?.cierra(); red = null; P = null; modo = 'solo'; ocupado(false); ver('inicio'); fallo('error', txt); if (location.hash) history.replaceState(null, '', location.pathname + location.search); }
 function ocupado(si) { for (const b of ['solo', 'crear', 'ir-unirse', 'entrar']) $(b).disabled = si; $('crear').textContent = si ? 'Conectando…' : 'Crear sala'; $('entrar').textContent = si ? 'Conectando…' : 'Entrar'; }
-function verSala() { $('codigo').textContent = red.codigo; const h = modo === 'host'; $('girar').hidden = $('bots').hidden = !h; $('espera').hidden = h; ver('sala'); }
+function verSala() { $('codigo').textContent = red.codigo; const h = modo === 'host'; $('girar').hidden = $('bots').hidden = !h; $('espera').textContent = h ? 'No salgas del juego: la sala vive en tu móvil.' : 'El anfitrión girará la ruleta cuando estéis todos.'; ver('sala'); despierto(); }
 function lista(nombres) { const u = $('lista'); u.replaceChildren(); for (let i = 0; i < G.maximo; i++) { const li = nodo('li', undefined, nombres[i] ? '' : 'v'), k = nodo('i'); k.style.background = nombres[i] ? COLORES[i] : 'transparent'; li.append(k, nombres[i] || 'Libre'); u.append(li); } }
 $('crear').addEventListener('click', async () => { fallo('error', ''); ocupado(true); const r = new T.Anfitrion(miNombre()), t = ++turno;
   try { await r.abre(); if (t !== turno) return r.cierra(); red = r; modo = 'host'; r.alCambiar = lista; lista(r.jugadores.map(j => j.nombre)); verSala(); } catch (e) { fallo('error', textoError(e)); } ocupado(false); });
 $('ir-unirse').addEventListener('click', () => { fallo('error2', ''); ver('unirse'); $('clave').focus(); });
 $('volver').addEventListener('click', () => deja());
 $('f-unirse').addEventListener('submit', async e => { e.preventDefault(); const k = $('clave').value.toUpperCase().trim(); if (k.length !== 4) return fallo('error2', 'El código tiene 4 letras.');
-  $('clave').blur(); fallo('error2', ''); ocupado(true); const r = new T.Invitado(miNombre()), t = ++turno; r.alCambiar = lista;
+  $('clave').blur(); fallo('error2', ''); ocupado(true); const r = intento = new T.Invitado(miNombre()), t = ++turno;
+  r.alEsperar = m => { if (t === turno && !enClaude()) fallo('error2', (AVISOS[m] || 'Sin conexión con el servicio de salas.') + ' Sigo intentándolo…'); }; r.alCambiar = lista;
   r.alGirar = i => { red = r; modo = 'cliente'; gira(i); }; r.alEmpezar = p => { red = r; modo = 'cliente'; empieza(p, r.id); };
   r.alCaer = () => { if (red === r) deja('Se ha cerrado la sala o se ha perdido la conexión.'); };
-  try { await r.entra(k); if (t !== turno && red !== r) return r.cierra(); red = r; modo = 'cliente'; if (!r.P) verSala(); } catch (x) { if (t === turno) fallo('error2', textoError(x)); } ocupado(false); });
+  try { await r.entra(k); if (t !== turno && red !== r) return r.cierra(); intento = null; fallo('error2', ''); red = r; modo = 'cliente'; if (!r.P) verSala(); } catch (x) { if (t === turno) fallo('error2', textoError(x)); } ocupado(false); });
 $('bots').addEventListener('click', () => { conBots = !conBots; $('bots').setAttribute('aria-pressed', conBots); $('bots').textContent = 'Rellenar con bots: ' + (conBots ? 'sí' : 'no'); });
 $('dejar').addEventListener('click', () => deja());
-$('copiar').addEventListener('click', async () => { const u = location.href.split('#')[0] + '#sala-' + red.codigo; try { await navigator.clipboard.writeText(u); $('copiar').textContent = 'Copiado'; } catch { $('copiar').textContent = 'Dicta el código'; } setTimeout(() => $('copiar').textContent = 'Copiar enlace', 1800); });
-addEventListener('pagehide', () => red?.cierra());
+$('copiar').addEventListener('click', async () => { const u = location.href.split('#')[0] + '#sala-' + red.codigo;
+  if (tactil && navigator.share) { try { await navigator.share({ title: 'Tanques al azar', text: 'Sala ' + red.codigo, url: u }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(u); $('copiar').textContent = 'Copiado'; } catch { $('copiar').textContent = 'Dicta el código'; } setTimeout(() => $('copiar').textContent = 'Invitar', 1800); });
+// Pantalla encendida mientras hay sala o partida, y sala renovada al volver de otra app
+let bloqueo = null;
+async function despierto() { try { if (!bloqueo || bloqueo.released) bloqueo = await navigator.wakeLock?.request('screen'); } catch {} }
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (modo === 'host') red?.vuelve(); if (red || P) despierto(); });
+addEventListener('pageshow', e => { if (e.persisted && modo === 'host') red?.vuelve(); });
+// En iOS salir a otra app no dispara pagehide; cerrar o recargar, si
+addEventListener('pagehide', e => { if (!e.persisted) red?.cierra(); });
 setInterval(() => { if (modo === 'cliente') red?.late(); }, 1000);
 const enlace = /^#sala-([a-z]{4})$/i.exec(location.hash);
 
@@ -91,6 +101,7 @@ function gira(i) {
 let fx = [], antes = 0, resto = 0, temblor = 0, avisoT = 0, cuadro = 0, finT = 0;
 function preparaFondo() { T.arena(fondo, P.mapa, Math.round(AN * esc * dpr)); }
 function empieza(p, id) {
+  despierto();
   turno++; P = p; yoId = id; fx = []; resto = 0; finT = 0; temblor = 0; antes = performance.now(); $('fin').hidden = true; ver('juego'); suelta(); coloca(); preparaFondo(); marcador();
   if (id < 0) avisa('Partida en curso', 'Entras en la siguiente ronda', 4); else avisa('A por 30 puntos', tactil ? 'Izquierda: mover. Derecha: apuntar y disparar.' : 'WASD para mover, ratón para apuntar y disparar.', 3);
   cancelAnimationFrame(cuadro); cuadro = requestAnimationFrame(bucle);
