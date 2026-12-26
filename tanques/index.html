@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tanques al azar</title>
+<meta name="claude:search" content="Juego de tanques en español, vista cenital y pantalla horizontal, tipo deathmatch y gun game, parecido a Tank Trouble. Una ruleta elige entre seis mapas y se juega contra bots o con amigos por código de sala. El arma cambia al azar con cada baja o muerte y gana quien llega a 30 puntos. Dos joysticks táctiles o teclado y ratón. Estilo cartoon plano y colorido.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800&display=swap">
+<style>
+:root{color-scheme:light;--ink:#2a1d3a}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;overflow:hidden;background:#ff5a4d;overscroll-behavior:none}
+body{color:var(--ink);font:600 16px/1.4 Nunito,system-ui,sans-serif}
+h1,h2,button,.num{font-family:"Lilita One",Nunito,system-ui,sans-serif;font-weight:400;line-height:1.05;margin:0}
+p{margin:0}
+/* #app siempre es apaisado: juego.js le da tamano y lo gira si el movil esta en vertical */
+#app{position:fixed;left:0;top:0;transform-origin:0 0;overflow:hidden;container-type:size;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#app>section{position:absolute;inset:0;padding:clamp(12px,4.5cqh,48px) max(20px,calc(50cqw - 520px));overflow:auto}
+h1{font-size:clamp(36px,13cqh,72px)}h2{font-size:clamp(28px,9cqh,48px)}
+button{font-size:19px;min-height:48px;padding:8px 22px;border:0;border-radius:14px;background:var(--ink);color:#fff;cursor:pointer;touch-action:manipulation}
+button:disabled{opacity:.45;cursor:default}
+button.b{background:#fff;color:var(--ink)}
+button.c{background:rgba(42,29,58,.15);color:var(--ink)}
+button:focus-visible,input:focus-visible{outline:4px solid #fff;outline-offset:2px}
+input{font:800 17px Nunito,sans-serif;height:48px;width:100%;border:0;border-radius:14px;padding:0 14px;background:#fff;color:var(--ink)}
+label{display:block;font-size:14px}
+#inicio{background:#ff5a4d}
+#inicio .dos{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:28px;align-items:center;min-height:calc(100% - 84px)}
+#inicio p{margin-top:8px;max-width:44ch}
+.fila{display:flex;gap:8px}.fila>*{flex:1}
+.pila{display:grid;gap:9px}
+.nivel button{font-size:16px;padding:6px 8px;min-height:44px}
+.nivel button[aria-pressed=true],#bots[aria-pressed=true]{background:var(--ink);color:#fff}
+#inicio .nivel{margin-top:12px;max-width:360px}
+#desfile{display:block;width:100%;height:76px;margin-top:8px}
+.error{font-weight:800;background:#fff;border-radius:12px;padding:8px 12px;font-size:15px}
+#sala,#unirse{background:#5fd6dc}
+#sala .dos{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;align-items:center;min-height:100%}
+#codigo{font-size:clamp(56px,24cqh,120px);letter-spacing:.06em;user-select:text;-webkit-user-select:text}
+#lista{list-style:none;margin:0 0 6px;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:7px}
+#lista li{background:#fff;border-radius:11px;padding:7px 10px;font-weight:800;display:flex;gap:8px;align-items:center;overflow:hidden;white-space:nowrap}
+#lista li.v{background:rgba(42,29,58,.12)}
+#lista i{flex:none;width:18px;height:18px;border-radius:6px}
+#unirse form{max-width:420px;margin:0 auto;display:grid;gap:12px;min-height:100%;align-content:center}
+#clave{height:76px;font:400 48px "Lilita One",sans-serif;text-align:center;text-transform:uppercase;letter-spacing:.2em}
+#ruleta{background:#ffc53d}
+#ruleta .dos{display:grid;grid-template-columns:auto minmax(0,1fr);gap:32px;align-items:center;height:100%}
+#rueda{height:min(82cqh,46cqw);width:min(82cqh,46cqw);display:block}
+#mini{display:block;width:100%;max-width:calc(56cqh*2);border-radius:16px;border:5px solid var(--ink);margin-top:12px}
+#juego{padding:0!important;overflow:hidden!important;touch-action:none}
+#lienzo{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+#barra{position:absolute;top:3px;left:max(8px,2cqw);right:max(8px,2cqw);height:32px;display:flex;gap:5px;align-items:center;color:#fff;pointer-events:none}
+#barra span{display:flex;align-items:center;gap:5px;background:rgba(29,20,48,.78);border-radius:9px;padding:0 8px 0 5px;font-size:15px;line-height:26px;white-space:nowrap}
+#barra i{width:14px;height:14px;border-radius:5px;flex:none}
+#barra .yo{background:#fff;color:var(--ink)}
+#marcador{display:flex;gap:5px;flex:1;overflow:hidden}
+#salir{pointer-events:auto;min-height:32px;width:48px;padding:0;font-size:17px;border-radius:9px;background:rgba(29,20,48,.78)}
+#aviso{position:absolute;pointer-events:none;color:#fff;left:0;right:0;top:20%;text-align:center;font-size:30px;padding:0 16px;text-shadow:0 3px 0 #1d1430,0 0 8px #1d1430;opacity:0;transition:opacity .2s}
+#aviso small{display:block;font:800 16px/1.4 Nunito,sans-serif}
+#fin{position:absolute;inset:0;display:grid;place-items:center;background:rgba(29,20,48,.72);padding:10px;overflow:auto}
+#fin>div{background:#fff;border-radius:22px;padding:18px 22px;width:min(100%,640px);display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:22px;align-items:center}
+#fin table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+#fin td,#fin th{padding:4px;text-align:right}#fin td:first-child,#fin th:first-child{text-align:left}#fin th{font-size:13px}
+#fin tr.yo td{background:#ffe3a8}
+@media(prefers-reduced-motion:reduce){#aviso{transition:none}}
+</style>
+</head>
+<body>
+<div id="app">
+<section id="inicio">
+  <div class="dos">
+    <div><h1>Tanques al azar</h1><p>Cada baja suma 3 puntos, cada muerte resta 2, y siempre te cambia el arma. Gana quien llegue a 30.</p>
+      <div class="fila nivel" id="nivel" role="group" aria-label="Dificultad de los bots"><button class="c" id="n-facil" data-n="facil">Fácil</button><button class="c" id="n-normal" data-n="normal">Normal</button><button class="c" id="n-dificil" data-n="dificil">Difícil</button></div></div>
+    <div class="pila"><label for="nombre">Tu nombre</label><input id="nombre" maxlength="12" autocomplete="off" placeholder="Jugador">
+      <button id="solo">Jugar contra bots</button>
+      <div class="fila"><button class="b" id="crear">Crear sala</button><button class="b" id="ir-unirse">Unirse</button></div>
+      <p class="error" id="error" role="alert" hidden></p></div>
+  </div>
+  <canvas id="desfile" role="img" aria-label="Las diez armas del juego"></canvas>
+</section>
+<section id="unirse" hidden><form id="f-unirse"><h2>Unirse a una sala</h2><label for="clave">Código de 4 letras</label><input id="clave" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false">
+  <p class="error" id="error2" role="alert" hidden></p><div class="fila"><button type="button" class="c" id="volver">Volver</button><button id="entrar">Entrar</button></div></form></section>
+<section id="sala" hidden><div class="dos">
+  <div><p>Código de la sala</p><div class="num" id="codigo"></div><button class="b" id="copiar">Copiar enlace</button></div>
+  <div class="pila"><ul id="lista"></ul><button class="c" id="bots" aria-pressed="true">Rellenar con bots: sí</button><button id="girar">Girar la ruleta</button><p id="espera">El anfitrión girará la ruleta cuando estéis todos.</p><button class="c" id="dejar">Salir de la sala</button></div>
+</div></section>
+<section id="ruleta" hidden><div class="dos"><canvas id="rueda" role="img" aria-label="Ruleta de mapas"></canvas><div><h2 id="r-nombre" role="status"></h2><canvas id="mini"></canvas></div></div></section>
+<section id="juego" hidden>
+  <canvas id="lienzo"></canvas>
+  <div id="barra" class="num"><div id="marcador"></div><span id="arma"></span><button id="salir" aria-label="Salir">✕</button></div>
+  <div id="aviso" class="num" role="status"></div>
+  <div id="fin" hidden><div><div><h2 id="titulo"></h2><table><thead><tr><th>Tanque</th><th>Bajas</th><th>Muertes</th><th>Puntos</th></tr></thead><tbody id="tabla"></tbody></table></div><div class="pila"><button id="otra">Otra ronda</button><p id="fin-espera">El anfitrión lanza la siguiente ronda.</p><button class="c" id="menu">Salir</button></div></div></div>
+</section>
+</div>
+<script src="mundos.js"></script>
+<script src="sim.js"></script>
+<script src="dibujo.js"></script>
+<script src="red.js"></script>
+<script src="juego.js"></script>
+</body>
+</html>
