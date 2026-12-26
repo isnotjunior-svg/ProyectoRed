@@ -34,14 +34,14 @@ function desfile() { const d = $('desfile'), w = d.clientWidth; if (!w) return; 
   ARMAS.forEach((_, i) => { q.save(); q.translate(w * 2 * (i + .42) / 10, 76); q.scale(e, e); T.tanque(q, { x: 0, y: 0, a: 0, h: 0, id: i % 6, arma: i }, '#2a1d3a'); q.restore(); }); }
 
 // ---------- Salas ----------
-const AVISOS = { lleno: 'La sala está llena (6 jugadores).', 'peer-unavailable': 'No encuentro la sala. Revisa el código y que tu amigo tenga el juego abierto en pantalla.', 'sin-ruta': 'La sala existe, pero vuestras redes no dejan conectar. Poned los dos móviles en la misma wifi.' };
+const AVISOS = { lleno: 'La sala está llena (6 jugadores).', 'peer-unavailable': 'No encuentro la sala. Revisa el código, que tu amigo tenga el juego en pantalla y que los dos tengáis la misma versión.', 'sin-ruta': 'La conexión directa entre los móviles no sale. Pruebo por el servidor intermedio.' };
 const enClaude = () => !!window.claude;
 const textoError = e => (AVISOS[e.message] && !enClaude() ? AVISOS[e.message] : '') || (enClaude() ? 'Dentro de Claude no se permiten conexiones P2P. Funcionará en la versión de GitHub Pages.' : 'No hay conexión con el servicio de salas. Inténtalo de nuevo. (' + e.message + ')');
 function fallo(id, txt) { $(id).textContent = txt; $(id).hidden = !txt; }
 let intento = null; // invitado que aun esta conectando
 function deja(txt = '') { turno++; intento?.cierra(); intento = null; cancelAnimationFrame(cuadro); red?.cierra(); red = null; P = null; modo = 'solo'; ocupado(false); ver('inicio'); fallo('error', txt); if (location.hash) history.replaceState(null, '', location.pathname + location.search); }
 function ocupado(si) { for (const b of ['solo', 'crear', 'ir-unirse', 'entrar']) $(b).disabled = si; $('crear').textContent = si ? 'Conectando…' : 'Crear sala'; $('entrar').textContent = si ? 'Conectando…' : 'Entrar'; }
-function verSala() { $('codigo').textContent = red.codigo; const h = modo === 'host'; $('girar').hidden = $('bots').hidden = !h; $('espera').textContent = h ? 'No salgas del juego: la sala vive en tu móvil.' : 'El anfitrión girará la ruleta cuando estéis todos.'; ver('sala'); despierto(); }
+function verSala() { $('codigo').textContent = red.codigo; const h = modo === 'host'; $('girar').hidden = $('bots').hidden = !h; $('espera').textContent = h ? 'No salgas del juego: la sala vive en tu móvil.' : 'El anfitrión girará la ruleta cuando estéis todos. Conexión: ' + (red.via === 'rele' ? 'por servidor.' : 'directa.'); ver('sala'); despierto(); }
 function lista(nombres) { const u = $('lista'); u.replaceChildren(); for (let i = 0; i < G.maximo; i++) { const li = nodo('li', undefined, nombres[i] ? '' : 'v'), k = nodo('i'); k.style.background = nombres[i] ? COLORES[i] : 'transparent'; li.append(k, nombres[i] || 'Libre'); u.append(li); } }
 $('crear').addEventListener('click', async () => { fallo('error', ''); ocupado(true); const r = new T.Anfitrion(miNombre()), t = ++turno;
   try { await r.abre(); if (t !== turno) return r.cierra(); red = r; modo = 'host'; r.alCambiar = lista; lista(r.jugadores.map(j => j.nombre)); verSala(); } catch (e) { fallo('error', textoError(e)); } ocupado(false); });
@@ -49,7 +49,7 @@ $('ir-unirse').addEventListener('click', () => { fallo('error2', ''); ver('unirs
 $('volver').addEventListener('click', () => deja());
 $('f-unirse').addEventListener('submit', async e => { e.preventDefault(); const k = $('clave').value.toUpperCase().trim(); if (k.length !== 4) return fallo('error2', 'El código tiene 4 letras.');
   $('clave').blur(); fallo('error2', ''); ocupado(true); const r = intento = new T.Invitado(miNombre()), t = ++turno;
-  r.alEsperar = m => { if (t === turno && !enClaude()) fallo('error2', (AVISOS[m] || 'Sin conexión con el servicio de salas.') + ' Sigo intentándolo…'); }; r.alCambiar = lista;
+  r.alEsperar = m => { if (t === turno && !enClaude()) fallo('error2', (AVISOS[m] || 'Sin conexión con el servicio de salas.') + ` Sigo intentándolo… (directa: ${m}, servidor: ${r.rele?.listo() ? 'listo' : 'sin conexión'})`); }; r.alCambiar = lista;
   r.alGirar = i => { red = r; modo = 'cliente'; gira(i); }; r.alEmpezar = p => { red = r; modo = 'cliente'; empieza(p, r.id); };
   r.alCaer = () => { if (red === r) deja('Se ha cerrado la sala o se ha perdido la conexión.'); };
   try { await r.entra(k); if (t !== turno && red !== r) return r.cierra(); intento = null; fallo('error2', ''); red = r; modo = 'cliente'; if (!r.P) verSala(); } catch (x) { if (t === turno) fallo('error2', textoError(x)); } ocupado(false); });
@@ -61,12 +61,23 @@ $('copiar').addEventListener('click', async () => { const u = location.href.spli
 // Pantalla encendida mientras hay sala o partida, y sala renovada al volver de otra app
 let bloqueo = null;
 async function despierto() { try { if (!bloqueo || bloqueo.released) bloqueo = await navigator.wakeLock?.request('screen'); } catch {} }
-document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (modo === 'host') red?.vuelve(); if (red || P) despierto(); });
-addEventListener('pageshow', e => { if (e.persisted && modo === 'host') red?.vuelve(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; red?.vuelve(); if (red || P) despierto(); });
+addEventListener('pageshow', e => { if (e.persisted) red?.vuelve(); });
 // En iOS salir a otra app no dispara pagehide; cerrar o recargar, si
 addEventListener('pagehide', e => { if (!e.persisted) red?.cierra(); });
 setInterval(() => { if (modo === 'cliente') red?.late(); }, 1000);
 const enlace = /^#sala-([a-z]{4})$/i.exec(location.hash);
+
+// ---------- Version ----------
+// La version sale de juego.js?v=; version.json dice cual es la ultima subida
+const VERSION = new URL(document.currentScript.src).searchParams.get('v') || 'local';
+$('version').textContent = 'Versión ' + VERSION;
+async function compruebaVersion() {
+  if (enClaude() || VERSION === 'local') return;
+  try { const v = String((await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json()).version);
+    if (v !== VERSION && /^[\d.]+$/.test(v)) { const b = $('version'); b.textContent = `Versión ${VERSION} · Actualizar a ${v}`; b.disabled = false; b.onclick = () => location.replace(location.pathname + '?v=' + v + location.hash); } } catch {}
+}
+compruebaVersion(); document.addEventListener('visibilitychange', () => { if (!document.hidden && !red && !P) compruebaVersion(); });
 
 // ---------- Ruleta ----------
 const minis = MAPAS.map(m => { const k = document.createElement('canvas'); T.plano(k, m, 720); return k; });

@@ -2,7 +2,7 @@
 // y reciben el estado. PeerJS solo presenta a los moviles entre si, el juego viaja directo por WebRTC.
 {
 const T = globalThis.TANQUES, { ARMAS, REGLAS: G, Partida, lim, dif } = T;
-const PREFIJO = 'tanques-azar-1-', LETRAS = 'BCDFGHJKLMNPRSTVWXZ', r0 = Math.round;
+const PREFIJO = 'tanques-azar-2-', LETRAS = 'BCDFGHJKLMNPRSTVWXZ', r0 = Math.round;
 const num = (v, a, b) => Number.isFinite(v) ? lim(v, a, b) : 0;
 const limpia = s => String(s ?? '').replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 12);
 
@@ -18,28 +18,36 @@ const nuevoPeer = id => new Promise((ok, mal) => {
 // ---------- Anfitrion ----------
 class Anfitrion {
   constructor(nombre) { this.jugadores = [{ nombre, con: null }]; this.entradas = {}; this.P = null; this.n = 0; this.q = 0; this.alCambiar = () => {}; this.alCaer = () => {}; }
+  // Basta con que funcione una de las dos vias: PeerJS (directa) o el rele
   async abre() {
-    await carga();
+    let error = null;
+    try { await carga(); } catch (e) { error = e; }
     for (let i = 0; ; i++) {
       this.codigo = Array.from({ length: 4 }, () => LETRAS[Math.random() * LETRAS.length | 0]).join('');
-      try { this.peer = await nuevoPeer(PREFIJO + this.codigo); break; } catch (e) { if (e.message !== 'unavailable-id' || i > 4) throw e; }
+      if (error) break;
+      try { this.peer = await nuevoPeer(PREFIJO + this.codigo); break; } catch (e) { if (e.message !== 'unavailable-id' || i > 4) { error = e; break; } }
     }
-    if (this.cerrado) return this.peer.destroy();
-    this.peer.on('connection', c => this.llega(c));
-    this.peer.on('disconnected', () => setTimeout(() => this.revive(), 500));
-    this.peer.on('error', () => {});
-    this.reloj = setInterval(() => this.revive(), 4000);
+    this.rele = T.releAnfitrion(this.codigo, c => this.llega(c));
+    if (error) { for (let i = 0; i < 40 && !this.rele.listo(); i++) await new Promise(ok => setTimeout(ok, 200)); if (!this.rele.listo()) { this.rele.cierra(); throw error; } }
+    if (this.cerrado) return this.cierra();
+    this.peer?.on('connection', c => this.llega(c));
+    this.peer?.on('disconnected', () => setTimeout(() => this.revive(), 500));
+    this.peer?.on('error', () => {});
+    this.reloj = setInterval(() => { this.revive(); this.todos(() => ({ k: 'vivo' }));
+      if (!this.P) for (const j of [...this.jugadores]) if (j.con && performance.now() - j.visto > 30000) this.fuera(j); }, 4000);
   }
   // Vuelve a registrar la sala con el mismo codigo; las conexiones ya abiertas no se tocan
   revive() { const p = this.peer; if (p && !this.cerrado && !p.destroyed && p.disconnected) p.reconnect(); }
   // Al volver de otra app el socket puede estar muerto sin que el navegador avise: se renueva siempre
-  vuelve() { const p = this.peer; if (!p || p.destroyed) return; if (p.disconnected) this.revive(); else p.disconnect(); }
+  vuelve() { for (const j of this.jugadores) j.visto = performance.now(); this.rele?.renueva(); const p = this.peer; if (!p || p.destroyed) return; if (p.disconnected) this.revive(); else p.disconnect(); }
   llega(c) {
     c.on('open', () => {
+      const yo = c.metadata?.yo; if (this.cerrado || (yo && this.jugadores.some(j => j.yo === yo))) return c.close(); // ya entro por la otra via
       // Con partida en marcha ocupa el puesto de un bot; si no hay, espera a la siguiente
       if (this.jugadores.length >= G.maximo) { c.send({ k: 'lleno' }); return setTimeout(() => c.close(), 500); }
-      const j = { nombre: limpia(c.metadata?.nombre) || 'Invitado', con: c, id: -1, sucesos: [], visto: performance.now() }; this.jugadores.push(j);
+      const j = { nombre: limpia(c.metadata?.nombre) || 'Invitado', con: c, yo, id: -1, sucesos: [], visto: performance.now() }; this.jugadores.push(j);
       c.on('data', d => this.recibe(j, d)); c.on('close', () => this.fuera(j)); c.on('error', () => this.fuera(j));
+      c.on('repite', () => { if (this.P && !this.P.ganador) this.anuncia(); this.sala(); });
       if (this.P && !this.P.ganador) { const t = this.P.tanques.find(t => t.bot); if (t) { t.bot = false; t.nombre = j.nombre; j.id = t.id; } this.anuncia(); }
       this.sala();
     });
@@ -57,7 +65,7 @@ class Anfitrion {
   }
   manda(j, d) { if (j.con?.open) try { j.con.send({ ...d, q: ++this.q }); } catch {} }
   todos(f) { for (const j of this.jugadores) if (j.con) this.manda(j, f(j)); }
-  sala() { const nombres = this.jugadores.map(j => j.nombre); this.todos(j => ({ k: 'sala', nombres, tu: this.jugadores.indexOf(j) })); this.alCambiar(nombres); }
+  sala() { const nombres = this.jugadores.map(j => j.nombre); this.todos(j => ({ k: 'sala', nombres, tu: this.jugadores.indexOf(j), rele: !!j.con.rele })); this.alCambiar(nombres); }
   ruleta(i) { this.P = null; this.todos(() => ({ k: 'ruleta', i })); }
   anuncia() { const nombres = this.P.tanques.map(t => t.nombre); this.todos(j => ({ k: 'empieza', n: this.n, mapa: this.P.mapa.id, nombres, tu: j.id })); }
   empieza(idMapa, nivel, bots) {
@@ -74,9 +82,12 @@ class Anfitrion {
       T: P.tanques.map(t => [r0(t.x), r0(t.y), r0(t.vx), r0(t.vy), r0(t.a * 100), r0(t.h * 100), Math.ceil(t.vida), t.arma, t.puntos, t.bajas, t.muertes, r0(t.espera * 10), (t.escudo > 0 ? 1 : 0) + (t.visto > 0 ? 2 : 0), r0(t.ret * 10), r0(t.golpe * 10)]),
       B: P.balas.map(b => [r0(b.x), r0(b.y), r0(b.vx), r0(b.vy), ARMAS.indexOf(b.w), b.autor.id, r0(b.queda)]),
       M: P.minas.map(m => [r0(m.x), r0(m.y), m.autor.id, m.arma > 0 ? 1 : 0]) };
-    for (const j of this.jugadores) if (j.con && (j.con.dataChannel?.bufferedAmount || 0) < 40000) { this.manda(j, { ...e, E: j.sucesos.splice(0, 60) }); }
+    for (const j of this.jugadores) if (j.con && (j.con.dataChannel?.bufferedAmount || 0) < 40000) {
+      // El rele es publico: unos 20 envios por segundo
+      if (j.con.rele) { if (ahora - (j.ult || 0) < 48 && !P.ganador) continue; j.ult = ahora; }
+      this.manda(j, { ...e, E: j.sucesos.splice(0, 60) }); }
   }
-  cierra() { this.cerrado = true; clearInterval(this.reloj); this.todos(() => ({ k: 'cierre' })); const p = this.peer; setTimeout(() => p?.destroy(), 300); }
+  cierra() { this.cerrado = true; clearInterval(this.reloj); this.todos(() => ({ k: 'cierre' })); const p = this.peer; setTimeout(() => { p?.destroy(); this.rele?.cierra(); }, 300); }
 }
 
 // ---------- Invitado ----------
@@ -108,35 +119,42 @@ class Espejo extends Partida {
 }
 class Invitado {
   constructor(nombre) { this.nombre = nombre; this.q = 0; this.uq = {}; this.P = null; this.id = -1; this.visto = 0; for (const k of ['alCambiar', 'alGirar', 'alEmpezar', 'alCaer', 'alEsperar']) this[k] = () => {}; }
-  // El anfitrion puede estar un momento en otra app (iOS congela la pagina): se insiste durante 90 s
-  async entra(codigo) {
-    this.codigo = codigo; const tope = performance.now() + 90000;
-    for (let i = 1; ; i++) {
+  // Se intenta la via directa y, si en 4 s no hay nada, tambien el rele: gana la primera que conteste.
+  // Se insiste 90 s porque iOS congela al anfitrion si esta en otra app.
+  entra(codigo) {
+    this.codigo = codigo; this.yo = T.idAzar();
+    return new Promise((ok, mal) => {
+      let hecho = false; const tope = setTimeout(() => acaba(new Error(this.motivo || 'sin-ruta')), 90000);
+      const acaba = e => { if (hecho) return; hecho = true; clearTimeout(tope); clearTimeout(plan); this.cierra(); mal(e); };
+      this.cancela = () => acaba(new Error('cancelado'));
+      const gana = (con, d) => {
+        if (hecho || this.cerrado) return false; if (d?.k === 'lleno') { acaba(new Error('lleno')); return false; }
+        hecho = true; clearTimeout(tope); clearTimeout(plan); this.con = con; this.via = con.rele ? 'rele' : 'directa';
+        if (con.rele) { const p = this.peer; this.peer = null; p?.destroy(); con.on('data', x => this.recibe(x)); } else { this.rele?.cierra(); this.rele = null; }
+        ok(); this.recibe(d); return true; };
+      const plan = setTimeout(() => { this.rele = T.releInvitado(codigo, this.yo, this.nombre, gana); }, T.SOLO_RELE ? 0 : 4000);
+      if (!T.SOLO_RELE) this.directa(codigo, gana, () => hecho);
+    });
+  }
+  async directa(codigo, gana, hecho) {
+    while (!hecho() && !this.cerrado) {
+      let peer;
       try {
-        await carga(); if (!this.peer || this.peer.destroyed || this.peer.disconnected) { this.peer?.destroy(); this.peer = await nuevoPeer(undefined); this.peer.on('error', () => {}); }
-        if (this.cerrado) throw new Error('cancelado');
-        return await this.intento(codigo);
-      } catch (e) {
-        if (this.cerrado) { this.peer?.destroy(); throw new Error('cancelado'); }
-        if (e.message === 'lleno' || performance.now() > tope || (e.message === 'red' && i > 2)) { this.cierra(); throw e; }
-        this.alEsperar(e.message); await new Promise(ok => setTimeout(ok, 1000));
-      }
+        await carga(); peer = this.peer;
+        if (!peer || peer.destroyed || peer.disconnected) { peer?.destroy(); peer = await nuevoPeer(undefined); peer.on('error', () => {}); if (hecho() || this.cerrado) return peer.destroy(); this.peer = peer; }
+        return await this.intento(codigo, gana);
+      } catch (e) { if (hecho() || this.cerrado) return; this.motivo = e.message; this.alEsperar(e.message); await new Promise(ok => setTimeout(ok, 1000)); }
     }
   }
-  intento(codigo) {
+  intento(codigo, gana) {
     return new Promise((ok, mal) => {
-      const con = this.peer.connect(PREFIJO + codigo, { reliable: false, serialization: 'json', metadata: { nombre: this.nombre } }); let dentro = false;
+      const peer = this.peer, con = peer.connect(PREFIJO + codigo, { reliable: false, serialization: 'json', metadata: { nombre: this.nombre, yo: this.yo } }); let estado = 0; // 1 dentro, 2 descartada
       if (!con) return mal(new Error('red'));
-      const falla = m => { if (dentro) return; clearTimeout(fin); this.peer.off('error', alError); mal(new Error(m)); try { con.close(); } catch {} };
+      const falla = m => { if (estado) return; estado = 2; clearTimeout(fin); peer.off('error', alError); mal(new Error(m)); try { con.close(); } catch {} };
       const alError = e => falla(e.type), fin = setTimeout(() => falla('sin-ruta'), 12000);
-      this.peer.on('error', alError);
-      con.on('error', () => falla('sin-ruta'));
-      con.on('data', d => {
-        if (d?.k === 'lleno') return falla('lleno');
-        if (!dentro) { if (this.cerrado) return falla('cancelado'); dentro = true; clearTimeout(fin); this.peer.off('error', alError); this.con = con; ok(); }
-        this.recibe(d);
-      });
-      con.on('close', () => { if (dentro) this.cae(); else falla('sin-ruta'); });
+      peer.on('error', alError); con.on('error', () => falla('sin-ruta'));
+      con.on('data', d => { if (estado === 1) return this.recibe(d); if (estado) return; if (!gana(con, d)) return falla('sin-ruta'); estado = 1; clearTimeout(fin); peer.off('error', alError); ok(); });
+      con.on('close', () => { if (estado === 1) this.cae(); else falla('sin-ruta'); });
     });
   }
   cae() { if (!this.cerrado) { this.cierra(); this.alCaer(); } }
@@ -152,9 +170,10 @@ class Invitado {
       this.n = d.n; this.P = new Espejo(d.mapa, d.nombres.map(limpia)); this.alEmpezar(this.P); }
     if (d.k === 'cierre') this.cae();
   }
-  envia(e) { const t = performance.now(); if (t - (this.ult || 0) < 32 || !this.con?.open) return; this.ult = t; this.con.send({ k: 'e', q: ++this.q, x: r0(e.mx * 100) / 100, y: r0(e.my * 100) / 100, a: r0(e.a * 1000) / 1000, f: e.fuego ? 1 : 0 }); }
-  late() { const t = performance.now(); if (t - (this.ult || 0) > 2000 && this.con?.open) { this.ult = t; this.con.send({ k: 'vivo' }); } }
-  cierra() { this.cerrado = true; try { if (this.con?.open) this.con.send({ k: 'adios' }); } catch {} const p = this.peer; setTimeout(() => p?.destroy(), 300); }
+  envia(e) { const t = performance.now(); if (t - (this.ult || 0) < (this.con?.rele ? 48 : 32) || !this.con?.open) return; this.ult = t; this.con.send({ k: 'e', q: ++this.q, x: r0(e.mx * 100) / 100, y: r0(e.my * 100) / 100, a: r0(e.a * 1000) / 1000, f: e.fuego ? 1 : 0 }); }
+  vuelve() { this.visto = performance.now(); this.rele?.renueva(); }
+  late() { const t = performance.now(); if (this.visto && t - this.visto > 60000) return this.cae(); if (t - (this.ult || 0) > 2000 && this.con?.open) { this.ult = t; this.con.send({ k: 'vivo' }); } }
+  cierra() { this.cerrado = true; try { if (this.con?.open) this.con.send({ k: 'adios' }); } catch {} const p = this.peer; setTimeout(() => { p?.destroy(); this.rele?.cierra(); }, 300); this.cancela?.(); }
 }
 Object.assign(T, { Anfitrion, Invitado, limpia, LETRAS });
 }
