@@ -141,7 +141,7 @@ function marcador() {
   $('mia').hidden = !yo || yo.vida <= 0 || !!P.ganador; if (!yo || $('mia').hidden) return;
   const cl = yo.arma + '-' + yoId + yo.mej.join(''); if (mio !== cl) { mio = cl; const w = ARMAS[yo.arma]; $('mia').style.setProperty('--mio', COLORES[yoId]); T.retrato($('mia').querySelector('canvas'), yoId, yo.arma, yo.mej); $('m-arma').textContent = w.nombre; $('m-pista').textContent = w.pista; }
   if (yo.ret > retAntes + .3) tiro = performance.now(); retAntes = yo.ret;
-  $('carga').firstChild.style.transform = `scaleX(${Math.min(1, (performance.now() - tiro) / 1000 / (ARMAS[yo.arma].cad * (1 - .15 * yo.mej[0]) * (yo.tmp[2] > 0 ? .5 : 1)))})`;
+  $('carga').firstChild.style.transform = `scaleX(${Math.min(1, (performance.now() - tiro) / 1000 / P.recarga(yo))})`;
 }
 // Camara de muerte: quien, con que, cuanto pierdes y con que vuelves
 function mueres(s) {

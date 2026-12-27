@@ -39,7 +39,8 @@ function choque(m, x, y, r) {
   return k === l ? [-l - r, 0] : k === R ? [R + r, 0] : k === a ? [0, -a - r] : [0, b + r];
 }
 
-const NIVEL = { facil: { err: .2, reac: .75, gira: 3 }, normal: { err: .11, reac: .42, gira: 4.5 }, dificil: { err: .045, reac: .2, gira: 7 } };
+// err: punteria; reac: segundos hasta disparar; gira: rad/s; rafaga: parte del tiempo que dispara; acoso: bots a la vez contra una misma persona; tope: mejoras permanentes que acumula
+const NIVEL = { facil: { err: .24, reac: .9, gira: 2.8, rafaga: .6, acoso: 1, tope: 4, ajusta: 1 }, normal: { err: .13, reac: .5, gira: 4.2, rafaga: .85, acoso: 1, tope: 7, ajusta: 1 }, dificil: { err: .085, reac: .35, gira: 5.5, rafaga: 1, acoso: 2, tope: 10, ajusta: 0 } };
 const NOMBRES = ['Tuerca', 'Chispa', 'Bollo', 'Remache', 'Pólvora', 'Bujía', 'Cascabel', 'Trasto', 'Mecha', 'Bulón'];
 const QUIETO = { mx: 0, my: 0, a: null, fuego: false };
 const enZona = (l, x, y, r = 0) => l.some(m => m.length === 3 ? Math.hypot(x - m[0], y - m[1]) < m[2] + r : x > m[0] - r && x < m[0] + m[2] + r && y > m[1] - r && y < m[1] + m[3] + r);
@@ -68,12 +69,17 @@ class Partida {
     this.libre = this.fijas.slice();
     for (const m of cajas) for (let j = Math.max(0, (m[1] - 30) / C | 0); j <= Math.min(F - 1, (m[1] + m[3] + 30) / C | 0); j++) for (let i = Math.max(0, (m[0] - 30) / C | 0); i <= Math.min(N - 1, (m[0] + m[2] + 30) / C | 0); i++) if (choque(m, (i + .5) * C, (j + .5) * C, G.radio + 2)) this.libre[j * N + i] = false;
   }
+  recarga(t) { return ARMAS[t.arma].cad * (1 - .1 * t.mej[0]) * (t.tmp[TMP.furia] > 0 ? .6 : 1); }
   vidaMax(t) { return G.vida + 25 * t.mej[5]; }
   lider() { const o = [...this.tanques].sort((a, b) => b.puntos - a.puntos); return o[0]?.puntos >= 6 && o[0].puntos > (o[1]?.puntos ?? 0) ? o[0] : null; }
   aparece(t) {
     const vivos = this.tanques.filter(o => o !== t && o.vida > 0);
     const op = this.mapa.salidas.map(s => [Math.min(9999, ...vivos.map(o => Math.hypot(o.x - s[0], o.y - s[1]))) + azar(0, 150), s]).sort((a, b) => b[0] - a[0]);
     const [x, y] = op[0][1];
+    // Remontada: quien vuelve lejos del primero y con menos mejoras que la media recibe una
+    const suma = o => o.mej.reduce((a, b) => a + b, 0), otros = this.tanques.filter(o => o !== t);
+    if (t.muertes && this.modo !== 'azar' && Math.max(...otros.map(o => o.puntos)) - t.puntos >= 6 && suma(t) < Math.max(1, otros.reduce((a, o) => a + suma(o), 0) / otros.length)) {
+      const l = t.mej.flatMap((n, i) => n < MEJORAS[i].max ? [i] : []), m = l[Math.random() * l.length | 0]; t.mej[m]++; if (m === 4) t.carga = 1; this.sucesos.push({ tipo: 'toma', t: t.id, m, x, y }); }
     Object.assign(t, { x, y, vx: 0, vy: 0, vida: this.vidaMax(t), escudo: G.escudo, tmp: [0, 0, 0, 0, 0], burbuja: 0, cd: .3, a: Math.atan2(AL / 2 - y, AN / 2 - x), mal: 9 });
     t.h = t.a; t.ia.meta = null; t.ia.blanco = null;
   }
@@ -117,7 +123,7 @@ class Partida {
   }
   recoge(t, o) {
     const m = MEJORAS[o.m];
-    if (o.m < PERM) { if (t.mej[o.m] >= m.max) return false; t.mej[o.m]++; if (m.id === 'blindaje') t.vida += 25; if (m.id === 'minas') t.carga = Math.max(t.carga, 1); }
+    if (o.m < PERM) { if (t.mej[o.m] >= m.max || (t.bot && t.mej.reduce((a, b) => a + b, 0) >= this.nivel.tope)) return false; t.mej[o.m]++; if (m.id === 'blindaje') t.vida += 25; if (m.id === 'minas') t.carga = Math.max(t.carga, 1); }
     else { if (m.id === 'vida') { if (t.vida >= this.vidaMax(t)) return false; t.vida = Math.min(this.vidaMax(t), t.vida + 60); } else t.tmp[TMP[m.id]] = m.dur;
       if (m.id === 'escudo') t.burbuja = 90; if (m.id === 'especial') { let a; do a = Math.random() * COMUN | 0; while (ARMAS[a].id === 'minas' || a === t.arma || a === 0); t.arma = a; t.cd = .2; } }
     this.sucesos.push({ tipo: 'toma', t: t.id, m: o.m, x: o.x, y: o.y }); return true;
@@ -138,7 +144,7 @@ class Partida {
     this.minas.push({ x: t.x, y: t.y, w, autor: t, arma: .5, vida: 30 }); this.sucesos.push({ tipo: 'mina', x: t.x, y: t.y });
   }
   dispara(t) {
-    const w = ARMAS[t.arma], comun = t.arma === COMUN, fza = 1 + .2 * t.mej[1]; t.cd = w.cad * (1 - .15 * t.mej[0]) * (t.tmp[TMP.furia] > 0 ? .5 : 1); t.ret = 1; t.visto = 1; t.escudo = 0;
+    const w = ARMAS[t.arma], comun = t.arma === COMUN, fza = 1 + .12 * t.mej[1]; t.cd = this.recarga(t); t.ret = 1; t.visto = 1; t.escudo = 0;
     if (w.id === 'minas') return this.poneMina(t);
     if (w.id === 'laser') {
       const cx = Math.cos(t.a), cy = Math.sin(t.a), l = rayo(this.paredes, t.x, t.y, cx, cy, w.alc), x2 = t.x + cx * l, y2 = t.y + cy * l, q = Math.min(l, 40);
@@ -152,24 +158,23 @@ class Partida {
       const cx = Math.cos(base), cy = Math.sin(base), d = Math.max(0, rayo(this.paredes, t.x, t.y, cx, cy, 44) - 6), x = t.x + cx * d - cy * lado, y = t.y + cy * d + cx * lado;
       for (let i = 0; i < w.n; i++) {
         const a = base + (w.n > 1 ? (i / (w.n - 1) - .5) * w.disp : 0) + azar(-.5, .5) * (w.n > 1 ? .08 : w.disp), v = w.vel * (w.n > 1 ? azar(.88, 1.08) : 1);
-        this.balas.push({ x, y, px: x, py: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, w, autor: t, queda: w.alc, dano: w.dano * fza * k, pot: w.pot, reb: (w.rebotes || 0) + (comun ? 2 * t.mej[7] : 0), dados: w.atraviesa ? new Set() : null });
+        this.balas.push({ x, y, px: x, py: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, w, autor: t, queda: w.alc, dano: w.dano * fza * k, reb: (w.rebotes || 0) + (comun ? 2 * t.mej[7] : 0), dados: w.atraviesa ? new Set() : null });
       }
     };
-    if (comun && t.mej[2]) { lanza(t.a, -10, .68); lanza(t.a, 10, .68); } else lanza(t.a, 0, 1);
+    if (comun && t.mej[2]) { lanza(t.a, -10, .62); lanza(t.a, 10, .62); } else lanza(t.a, 0, 1);
     if (comun && t.mej[3]) lanza(t.a + Math.PI, 0, .8);
   }
-  // Proyectiles de distintos tanques se anulan; los explosivos derribados estallan a nombre de quien los derriba
+  // Las balas se cruzan sin tocarse. Solo cohetes y misiles se derriban, y estallan a nombre de quien los derriba
   chocan() {
     const B = this.balas, muere = (b, por) => { b.queda = 0; b.hecho = true; if (b.w.area) this.explota(b.x, b.y, b.w, por, `un ${b.w.nombre.toLowerCase()} derribado`); };
     for (let i = 0; i < B.length; i++) { const a = B[i]; if (a.queda <= 0) continue;
       for (let j = i + 1; j < B.length; j++) { const b = B[j]; if (b.queda <= 0 || a.autor === b.autor || Math.abs(a.x - b.x) > 70 || Math.abs(a.y - b.y) > 70) continue;
-        if (!(a.pot && b.pot) && !(a.w.id === 'fuego' && b.w.area) && !(b.w.id === 'fuego' && a.w.area)) continue;
+        if (!a.w.area && !b.w.area) continue;
         // Distancia minima entre ambos durante este paso, para que las rapidas no se atraviesen
         const x = a.px - b.px, y = a.py - b.py, vx = a.x - a.px - b.x + b.px, vy = a.y - a.py - b.y + b.py, v2 = vx * vx + vy * vy, u = v2 ? lim(-(x * vx + y * vy) / v2, 0, 1) : 0;
         if (Math.hypot(x + vx * u, y + vy * u) > a.w.r + b.w.r + 7) continue;
         this.sucesos.push({ tipo: 'anula', x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-        const m = Math.max(1, Math.min(a.pot || 1, b.pot || 1)); if (a.pot) a.pot -= m; if (b.pot) b.pot -= m;
-        if (a.w.id !== 'fuego' && a.pot <= 0) muere(a, b.autor); if (b.w.id !== 'fuego' && b.pot <= 0) muere(b, a.autor);
+        if (a.w.id !== 'fuego') muere(a, b.autor); if (b.w.id !== 'fuego') muere(b, a.autor);
         if (a.queda <= 0) break; } }
     for (const m of this.minas) if (m.vida > 0) for (const b of B) if (b.queda > 0 && b.autor !== m.autor && Math.hypot(b.x - m.x, b.y - m.y) < 20 + b.w.r) { m.vida = 0; if (!b.dados) b.queda = 0; b.hecho = true; this.explota(m.x, m.y, m.w, b.autor, 'una mina'); break; }
   }
@@ -192,17 +197,24 @@ class Partida {
       if (p === 0) t.ia.prox = c; }
     const k = t.ia.prox; return [(k % N + .5) * C - t.x, ((k / N | 0) + .5) * C - t.y];
   }
+  // Los bots apuntan peor a una persona que va perdiendo y algo mejor a la que va ganando
+  ajuste(o) {
+    if (o.bot || !this.nivel.ajusta) return 1;
+    const mejor = Math.max(...this.tanques.filter(x => x !== o).map(x => x.puntos)); return 1 + lim((mejor - o.puntos) / 12, -.3, .8);
+  }
   piensaBot(t, dt) {
     const q = t.ia, w = ARMAS[t.arma]; q.piensa -= dt; q.giroT = (q.giroT || 0) - dt;
     if (q.piensa <= 0) {
       q.piensa = .15;
       q.caja = null;
-      const v = this.tanques.filter(o => o !== t && o.vida > 0 && o.escudo <= 0 && Math.abs(o.x - t.x) < G.vistaX && Math.abs(o.y - t.y) < G.vistaY && this.ve(t, o)).sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0] || null;
+      // Contra una persona no se juntan mas bots que acoso, salvo el que ella este atacando
+      const lleno = o => !o.bot && !(t.ultimo?.autor === o && this.t - t.ultimo.t < 3) && this.tanques.filter(x => x !== t && x.bot && x.vida > 0 && x.ia.blanco === o).length >= this.nivel.acoso;
+      const v = this.tanques.filter(o => o !== t && o.vida > 0 && o.escudo <= 0 && !lleno(o) && Math.abs(o.x - t.x) < G.vistaX && Math.abs(o.y - t.y) < G.vistaY && this.ve(t, o)).sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0] || null;
       if (v !== q.blanco) { if (v && !q.blanco) q.desde = this.t; q.blanco = v; }
       if (v) q.meta = [v.x, v.y];
       else {
         // Sin rival a la vista: recoger lo que haya cerca o ir a por una caja amarilla
-        const util = o => o.m >= PERM ? o.m !== 11 || t.vida < this.vidaMax(t) - 20 : t.mej[o.m] < MEJORAS[o.m].max, dd = o => Math.hypot(o.x - t.x, o.y - t.y);
+        const util = o => o.m >= PERM ? o.m !== 11 || t.vida < this.vidaMax(t) - 20 : t.mej[o.m] < MEJORAS[o.m].max && t.mej.reduce((a, b) => a + b, 0) < this.nivel.tope, dd = o => Math.hypot(o.x - t.x, o.y - t.y);
         const ob = this.objetos.filter(o => dd(o) < 520 && util(o)).sort((a, b) => dd(a) - dd(b))[0];
         const cj = ob ? null : this.cajas.filter(c => (c.tipo === 1 || c.tipo === 2) && c.vida > 0 && dd(c) < (c.tipo === 2 ? 1500 : 620)).sort((a, b) => dd(a) - dd(b))[0];
         if (ob) q.meta = [ob.x, ob.y];
@@ -226,11 +238,11 @@ class Partida {
     const roca = this.rocas.find(r => Math.hypot(r.x - t.x, r.y - t.y) < r.r + 20); if (roca) { const d = Math.hypot(t.x - roca.x, t.y - roca.y) || 1; e.mx = (t.x - roca.x) / d; e.my = (t.y - roca.y) / d; }
     let quiere, d = 0;
     if (b) { d = Math.hypot(b.x - t.x, b.y - t.y); const tv = w.vel ? d / w.vel * .8 : 0;
-      quiere = Math.atan2(b.y + b.vy * tv - t.y, b.x + b.vx * tv - t.x) + Math.sin(this.t * 2.3 + q.fase) * this.nivel.err; }
+      quiere = Math.atan2(b.y + b.vy * tv - t.y, b.x + b.vx * tv - t.x) + Math.sin(this.t * 2.3 + q.fase) * this.nivel.err * this.ajuste(b); }
     else if (q.caja && q.caja.vida > 0) quiere = Math.atan2(q.caja.y - t.y, q.caja.x - t.x);
     else quiere = q.giroT > 0 ? q.girar : Math.atan2(q.dir[1], q.dir[0]) + Math.sin(this.t * 1.4 + q.fase) * .5;
     const g = dif(t.a, quiere); e.a = t.a + lim(g, -this.nivel.gira * dt, this.nivel.gira * dt);
-    if (b && this.t - q.desde > this.nivel.reac && d < w.alc && Math.abs(g) < .2) e.fuego = true;
+    if (b && this.t - q.desde > this.nivel.reac && d < w.alc && Math.abs(g) < .2 && (this.t / 1.7 + q.fase) % 1 < this.nivel.rafaga) e.fuego = true;
     if (!b && q.caja && q.caja.vida > 0 && Math.abs(g) < .1 && ARMAS[t.arma].id !== 'minas') e.fuego = true;
     if (t.mej[4] && t.carga >= 1 && ((b && d < 260) || Math.random() < dt * .05)) q.mina++;
     e.mina = q.mina;
