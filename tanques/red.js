@@ -1,7 +1,7 @@
 // Multijugador P2P: el movil del anfitrion simula la partida; los demas le mandan sus controles
 // y reciben el estado. PeerJS solo presenta a los moviles entre si, el juego viaja directo por WebRTC.
 {
-const T = globalThis.TANQUES, { ARMAS, REGLAS: G, Partida, lim, dif } = T;
+const T = globalThis.TANQUES, { ARMAS, CAJAS, REGLAS: G, Partida, lim, dif } = T;
 const PREFIJO = 'tanques-azar-' + T.VERSION.replace(/\W/g, '_') + '-', LETRAS = 'BCDFGHJKLMNPRSTVWXZ', r0 = Math.round;
 const num = (v, a, b) => Number.isFinite(v) ? lim(v, a, b) : 0;
 const limpia = s => String(s ?? '').replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 12);
@@ -60,18 +60,18 @@ class Anfitrion {
   recibe(j, d) {
     j.visto = performance.now(); if (!d || typeof d !== 'object') return;
     if (d.k === 'e' && j.id >= 0 && d.q > (j.q || 0)) { j.q = d.q; const l = Math.max(1, Math.hypot(num(d.x, -1, 1), num(d.y, -1, 1)));
-      this.entradas[j.id] = { mx: num(d.x, -1, 1) / l, my: num(d.y, -1, 1) / l, a: num(d.a, -1e4, 1e4), fuego: d.f === 1 }; }
+      this.entradas[j.id] = { mx: num(d.x, -1, 1) / l, my: num(d.y, -1, 1) / l, a: num(d.a, -1e4, 1e4), fuego: d.f === 1, mina: num(d.m, 0, 1e9) }; }
     if (d.k === 'adios') this.fuera(j);
   }
   manda(j, d) { if (j.con?.open) try { j.con.send({ ...d, q: ++this.q }); } catch {} }
   todos(f) { for (const j of this.jugadores) if (j.con) this.manda(j, f(j)); }
   sala() { const nombres = this.jugadores.map(j => j.nombre); this.todos(j => ({ k: 'sala', nombres, tu: this.jugadores.indexOf(j), rele: !!j.con.rele })); this.alCambiar(nombres); }
   ruleta(i) { this.P = null; this.todos(() => ({ k: 'ruleta', i })); }
-  anuncia() { const nombres = this.P.tanques.map(t => t.nombre); this.todos(j => ({ k: 'empieza', n: this.n, mapa: this.P.mapa.id, nombres, tu: j.id })); }
-  empieza(idMapa, nivel, bots) {
+  anuncia() { const nombres = this.P.tanques.map(t => t.nombre); this.todos(j => ({ k: 'empieza', n: this.n, mapa: this.P.mapa.id, modo: this.P.modo, nombres, tu: j.id })); }
+  empieza(idMapa, nivel, bots, modo) {
     const lista = this.jugadores.map((j, i) => { j.id = i; j.sucesos = []; return { nombre: j.nombre, bot: false }; });
-    if (bots || lista.length < 2) for (const nombre of T.NOMBRES) if (lista.length < G.maximo) lista.push({ nombre, bot: true });
-    this.entradas = {}; this.n++; this.P = new Partida(idMapa, nivel, lista); this.anuncia(); return this.P;
+    if (bots || lista.length < 2) for (const nombre of T.NOMBRES) if (lista.length < G.total) lista.push({ nombre, bot: true });
+    this.entradas = {}; this.n++; this.P = new Partida(idMapa, nivel, lista, modo); this.anuncia(); return this.P;
   }
   // Un estado cada 1/30 s; los sucesos se acumulan por jugador para no perder ninguno
   emite(P, sucesos) {
@@ -79,7 +79,9 @@ class Anfitrion {
     for (const j of [...this.jugadores]) if (j.con) { j.sucesos.push(...sucesos); if (ahora - j.visto > 6000) this.fuera(j); }
     if (ahora - (this.ult || 0) < 32 && !P.ganador) return; this.ult = ahora;
     const e = { k: 's', n: this.n, t: r0(P.t * 100) / 100, g: P.ganador ? P.ganador.id : -1,
-      T: P.tanques.map(t => [r0(t.x), r0(t.y), r0(t.vx), r0(t.vy), r0(t.a * 100), r0(t.h * 100), Math.ceil(t.vida), t.arma, t.puntos, t.bajas, t.muertes, r0(t.espera * 10), (t.escudo > 0 ? 1 : 0) + (t.visto > 0 ? 2 : 0), r0(t.ret * 10), r0(t.golpe * 10)]),
+      T: P.tanques.map(t => [r0(t.x), r0(t.y), r0(t.vx), r0(t.vy), r0(t.a * 100), r0(t.h * 100), Math.ceil(t.vida), t.arma, t.puntos, t.bajas, t.muertes, r0(t.espera * 10), (t.escudo > 0 ? 1 : 0) + (t.visto > 0 ? 2 : 0), r0(t.ret * 10), r0(t.golpe * 10), t.mej.join(''), t.tmp.map(v => Math.ceil(v)), r0(t.burbuja), r0(t.carga * 10)]),
+      C: P.cajas.filter(c => c.tipo !== 2).map(c => c.vida > 0 ? Math.ceil(c.vida / CAJAS[c.tipo].vida * 9) : 0).join(''), X: P.cajas.filter(c => c.tipo === 2).map(c => [c.x, c.y, Math.ceil(c.vida)]),
+      O: P.objetos.map(o => [r0(o.x), r0(o.y), o.m, o.vida < 4 ? 1 : 0]), L: P.rocas.map(r => [r.x, r.y, r0(r.t * 100)]),
       B: P.balas.map(b => [r0(b.x), r0(b.y), r0(b.vx), r0(b.vy), ARMAS.indexOf(b.w), b.autor.id, r0(b.queda)]),
       M: P.minas.map(m => [r0(m.x), r0(m.y), m.autor.id, m.arma > 0 ? 1 : 0]) };
     for (const j of this.jugadores) if (j.con && (j.con.dataChannel?.bufferedAmount || 0) < 40000) {
@@ -93,14 +95,20 @@ class Anfitrion {
 // ---------- Invitado ----------
 // Copia de la partida que se alimenta de los estados del anfitrion. Predice solo el tanque propio.
 class Espejo extends Partida {
-  constructor(idMapa, nombres) { super(idMapa, 'normal', nombres.map(nombre => ({ nombre, bot: false }))); this.real = null; }
+  constructor(idMapa, nombres, modo) { super(idMapa, 'normal', nombres.map(nombre => ({ nombre, bot: false })), modo); this.real = null; }
   aplica(d) {
     this.t = d.t; this.edad = 0;
     d.T.forEach((v, i) => { const t = this.tanques[i]; if (!t) return; const antes = t.vida;
       t.rx = v[0]; t.ry = v[1]; t.rvx = v[2]; t.rvy = v[3]; t.ra = v[4] / 100; t.rh = v[5] / 100; t.vida = v[6]; t.arma = v[7]; t.puntos = v[8]; t.bajas = v[9]; t.muertes = v[10]; t.espera = v[11] / 10;
-      t.escudo = v[12] & 1; t.visto = v[12] & 2 ? 1 : 0; t.ret = v[13] / 10; t.golpe = v[14] / 10;
+      t.escudo = v[12] & 1; t.visto = v[12] & 2 ? 1 : 0; t.ret = v[13] / 10; t.golpe = v[14] / 10; t.mej = [...v[15]].map(Number); t.tmp = v[16]; t.burbuja = v[17]; t.carga = v[18] / 10;
       if (!this.real || (antes <= 0 && t.vida > 0) || Math.hypot(t.x - t.rx, t.y - t.ry) > 180) { t.x = t.rx; t.y = t.ry; t.a = t.ra; t.h = t.rh; } });
     this.real = true;
+    const x = d.X.join('|'); if (d.C !== this.uC || x.replace(/,\d+(\||$)/g, '|') !== this.uX) { // solo se recalcula si algo aparece o se rompe
+      const cambia = this.uX === undefined || x.replace(/,\d+(\||$)/g, '|') !== this.uX || [...d.C].some((v, i) => (v === '0') !== ((this.uC || '')[i] === '0')); this.uC = d.C; this.uX = x.replace(/,\d+(\||$)/g, '|');
+      const fijas = this.cajas.filter(c => c.tipo !== 2); fijas.forEach((c, i) => { const v = d.C[i] / 9 * CAJAS[c.tipo].vida; if (v > 0 && v < c.vida) c.tiembla = 1; c.vida = v; });
+      this.cajas = [...fijas, ...d.X.map(([x, y, vida]) => ({ x, y, tipo: 2, vida }))]; if (cambia) this.recalcula(); }
+    else d.X.forEach((v, i) => { const c = this.cajas.filter(c => c.tipo === 2)[i]; if (c) { if (v[2] < c.vida) c.tiembla = 1; c.vida = v[2]; } });
+    this.objetos = d.O.map(o => ({ x: o[0], y: o[1], m: o[2], vida: o[3] ? 1 : 9 })); this.rocas = d.L.map(r => ({ x: r[0], y: r[1], t: r[2] / 100, r: 85 }));
     this.balas = d.B.map(b => ({ x: b[0], y: b[1], vx: b[2], vy: b[3], w: ARMAS[b[4]], autor: this.tanques[b[5]], queda: b[6] }));
     this.minas = d.M.map(m => ({ x: m[0], y: m[1], autor: this.tanques[m[2]], arma: m[3] }));
     if (d.g >= 0) this.ganador = this.tanques[d.g];
@@ -114,6 +122,7 @@ class Espejo extends Partida {
       if (mio) { this.mueve(t, mio, dt); this.encaja(t); const d = Math.hypot(px - t.x, py - t.y), q = Math.hypot(mio.mx, mio.my) < .1 ? .12 : d > 60 ? .1 : .01; t.x += (px - t.x) * q; t.y += (py - t.y) * q; }
       else { t.x += (px - t.x) * k; t.y += (py - t.y) * k; t.vx = t.rvx; t.vy = t.rvy; t.a += dif(t.a, t.ra) * k; t.h += dif(t.h, t.rh) * k; }
     }
+    for (const r of this.rocas) r.t = Math.max(0, r.t - dt);
     for (const b of this.balas) { b.x += b.vx * dt; b.y += b.vy * dt; }
   }
 }
@@ -167,10 +176,10 @@ class Invitado {
     if (d.k === 'ruleta') { this.P = null; this.alGirar(d.i); }
     if (d.k === 'empieza') { this.id = d.tu;
       if (this.P && this.n === d.n) { this.P.tanques.forEach((t, i) => t.nombre = limpia(d.nombres[i])); return; }
-      this.n = d.n; this.P = new Espejo(d.mapa, d.nombres.map(limpia)); this.alEmpezar(this.P); }
+      this.n = d.n; this.P = new Espejo(d.mapa, d.nombres.map(limpia), d.modo); this.alEmpezar(this.P); }
     if (d.k === 'cierre') this.cae();
   }
-  envia(e) { const t = performance.now(); if (t - (this.ult || 0) < (this.con?.rele ? 48 : 32) || !this.con?.open) return; this.ult = t; this.con.send({ k: 'e', q: ++this.q, x: r0(e.mx * 100) / 100, y: r0(e.my * 100) / 100, a: r0(e.a * 1000) / 1000, f: e.fuego ? 1 : 0 }); }
+  envia(e) { const t = performance.now(); if (t - (this.ult || 0) < (this.con?.rele ? 48 : 32) || !this.con?.open) return; this.ult = t; this.con.send({ k: 'e', q: ++this.q, x: r0(e.mx * 100) / 100, y: r0(e.my * 100) / 100, a: r0(e.a * 1000) / 1000, f: e.fuego ? 1 : 0, m: e.mina || 0 }); }
   vuelve() { this.visto = performance.now(); this.rele?.renueva(); }
   late() { const t = performance.now(); if (this.visto && t - this.visto > 60000) return this.cae(); if (t - (this.ult || 0) > 2000 && this.con?.open) { this.ult = t; this.con.send({ k: 'vivo' }); } }
   cierra() { this.cerrado = true; try { if (this.con?.open) this.con.send({ k: 'adios' }); } catch {} const p = this.peer; setTimeout(() => { p?.destroy(); this.rele?.cierra(); }, 300); this.cancela?.(); }
